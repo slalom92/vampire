@@ -56,7 +56,9 @@ export const MATES = {
   wind: { name: '바람', desc: '멀리서 화살을 쏘고 박쥐를 격추', hp: 50, damage: 10, every: 1.6, range: 20 },
 };
 
-/* ---------- 미니게임 전투 ---------- */
+/* ---------- 미니게임 전투 (보관 중) ---------- */
+// true로 바꾸면 미니게임 대결, 연습·2인 대전 메뉴, 전투 방식 설정이 다시 나타난다. 코드는 src/backup-minigame 폴더에 있다.
+export const USE_MINIGAME = false;
 // goal/time은 [쉬움, 보통, 어려움, 매우 어려움]. 밤이 깊을수록, 뱀파이어일수록 단계가 올라간다.
 export const MINI = {
   rhythm: { name: '밤의 연주', rule: '내려오는 음표가 선에 닿을 때 누르세요', goal: [0.5, 0.56, 0.62, 0.68], bpm: [96, 108, 120, 132] }, // goal: 만점 대비 비율

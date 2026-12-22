@@ -1,11 +1,11 @@
 import './style.css';
-import './duel.css';
+import './backup-minigame/duel.css';
 import { Game } from './game.js';
 import { Input, opt, saveOpt } from './input.js';
-import { STAGES, MATES, MINI } from './config.js';
+import { STAGES, MATES, MINI, USE_MINIGAME } from './config.js';
 import { MAPS } from './maps.js';
 import { hero } from './hunt.js';
-import { battle, practice, versus, IDS, enabled, _cur } from './duel.js';
+import { battle, practice, versus, IDS, enabled, _cur } from './backup-minigame/duel.js';
 import { unlock } from './audio.js';
 
 const $ = (s) => document.querySelector(s), show = (s, v) => { $(s).hidden = !v; };
@@ -79,7 +79,7 @@ document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { sid
 document.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => { hero().weapon = b.dataset.w; saveOpt(); drawSide(); }));
 
 document.querySelectorAll('[data-opts]').forEach((box) => {
-  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 효과음</label><label>음악 <input type="range" min="0" max="1" step="0.05" data-k="music"></label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label><label>전투 <select data-k="fight"><option value="mini">미니게임</option><option value="action">실시간 액션</option></select></label>`;
+  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 효과음</label><label>음악 <input type="range" min="0" max="1" step="0.05" data-k="music"></label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>${USE_MINIGAME ? '<label>전투 <select data-k="fight"><option value="mini">미니게임</option><option value="action">실시간 액션</option></select></label>' : ''}`;
 });
 const syncOpts = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.type === 'checkbox') e.checked = opt[e.dataset.k]; else e.value = opt[e.dataset.k]; });
 document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input', async () => { opt[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.tagName === 'SELECT' ? e.value : +e.value; saveOpt(); syncOpts(); if (e.dataset.k === 'quality') game.setQuality(); if (e.dataset.k === 'gyro' && e.checked) await input.enableGyro(); }));
@@ -101,6 +101,7 @@ function drawArcade() {
   $('#arcL').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { unlock(); show('#arcade', false); practice(b.dataset.p, arcLv, back); })); $('#arcL').querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => { unlock(); show('#arcade', false); versus(b.dataset.v, arcLv, back); }));
   $('#arcL').querySelectorAll('[data-m]').forEach((b) => (b.onchange = () => { const off = IDS.filter((k) => !$(`[data-m=${k}]`).checked); opt.miniOff = off.length < IDS.length ? off : off.filter((k) => k !== b.dataset.m); saveOpt(); drawArcade(); }));
 }
+show('#arcB', USE_MINIGAME);
 $('#arcB').onclick = () => { show('#title', false); show('#arcade', true); drawArcade(); };
 $('#arcBack').onclick = () => { show('#arcade', false); show('#title', true); };
 

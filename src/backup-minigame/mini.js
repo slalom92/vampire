@@ -1,5 +1,5 @@
-import { MINI } from './config.js';
-import { tone, sfx, buzz } from './audio.js';
+import { MINI } from '../config.js';
+import { tone, sfx, buzz } from '../audio.js';
 
 /* 미니게임 공통 규칙
    new Game(root, { rand, level, factor, two }) → goal, time(초, 0이면 제한 없음), score, over/won, tick(dt), key(code, down) */

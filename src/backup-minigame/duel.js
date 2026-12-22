@@ -1,8 +1,8 @@
-import { MINI } from './config.js';
+import { MINI } from '../config.js';
 import { GAMES } from './mini.js';
-import { rng } from './util.js';
-import { opt, saveOpt } from './input.js';
-import { sfx, setDuck } from './audio.js';
+import { rng } from '../util.js';
+import { opt, saveOpt } from '../input.js';
+import { sfx, setDuck } from '../audio.js';
 
 /* 미니게임 진행: 소개 → 플레이 → 결과. 전투(목표 점수 돌파), 연습(최고 점수), 2인 대전에서 함께 쓴다. */
 const $ = (s) => document.querySelector(s);
