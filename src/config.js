@@ -77,6 +77,15 @@ export const VS = {
   thralls: 6,                                // 동시에 돌아다니는 부하 수
   rate: 15,                                  // 초당 위치 전송 횟수
 };
-// 연결 설정. 다른 통신망끼리 연결이 잘 안 되면 여기에 직접 만든 TURN 서버를 넣는다.
-// 예: { urls: 'turn:내서버:3478', username: '...', credential: '...' }
+// 중계(TURN) 서버. LTE·5G처럼 기기끼리 바로 연결되지 않는 통신망에서 필요하다.
+// metered.ca 무료 계정의 앱 이름과 TURN API Key를 넣는다. 비워 두면 직접 연결만 시도한다(같은 와이파이용).
+export const TURN = {
+  app: 'slalom92',   // 예: 'dongteugi'  (dongteugi.metered.live 라면 앞부분만)
+  key: '9qF71Za0Mag5vEEs',   // TURN Server 화면의 API Key
+};
 export const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+  /*
+  Username: 828e58f4be040af7d989490e
+  Password: 9qF71Za0Mag5vEEs
+
+  */

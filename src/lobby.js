@@ -20,7 +20,7 @@ const note = (t, bad) => { $('#lbNote').textContent = t; $('#lbNote').classList.
 export function lobbyOpen() { show('#title', false); show('#lobby', true); show('#lbStart', true); show('#lbWait', false); show('#lbRoom', false); const b = Net.blocked(); note(b || '친구와 1:1로 겨룹니다. 한 명은 뱀파이어, 한 명은 사냥꾼입니다.', !!b); $('#lbHost').disabled = $('#lbJoin').disabled = !!b; }
 function open(host, code) {
   leave(); net = new Net(); me = you = false; $('#lbHost').disabled = $('#lbJoin').disabled = true; note(host ? '방을 만드는 중…' : '방에 들어가는 중… 최대 20초 걸릴 수 있습니다.');
-  net.on = { code: (c) => { show('#lbStart', false); show('#lbWait', true); $('#lbNum').textContent = c; note('이 코드나 초대 주소를 상대에게 알려 주세요. 이 화면을 켜 두어야 합니다.'); }, open: () => { show('#lbStart', false); show('#lbWait', false); show('#lbRoom', true); note('연결되었습니다. 둘 다 준비하면 시작합니다.'); if (host) sync(); else draw(); }, msg, fail: (t) => { net = null; lobbyOpen(); note(t, true); }, lost: () => { net = null; lobbyOpen(); note('상대가 나갔습니다.', true); } };
+  net.on = { code: (c) => { show('#lbStart', false); show('#lbWait', true); $('#lbNum').textContent = c; note('이 코드나 초대 주소를 상대에게 알려 주세요. 이 화면을 켜 두어야 합니다.'); }, open: () => { show('#lbStart', false); show('#lbWait', false); show('#lbRoom', true); note('연결되었습니다. 둘 다 준비하면 시작합니다.'); const n = net; setTimeout(async () => { const r = await n.route(); if (net === n && n.ok && !vs && r) note(`연결되었습니다 (${r} 연결, 지연 ${n.ping}ms). 둘 다 준비하면 시작합니다.`); }, 2200); if (host) sync(); else draw(); }, msg, fail: (t) => { net = null; lobbyOpen(); note(t, true); }, lost: () => { net = null; lobbyOpen(); note('상대가 나갔습니다.', true); } };
   host ? net.host() : net.join(code);
 }
 function msg(m) {
