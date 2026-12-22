@@ -90,6 +90,47 @@ class Block {
   }
 }
 
+/* ---------- 지붕 점프 ---------- */
+// 저절로 달리는 지붕 위에서 틈과 굴뚝을 넘고 영혼 불꽃을 모은다. 떨어지거나 부딪히면 점수를 잃고 다음 지붕에서 다시 달린다.
+class Jump {
+  constructor(root, o) {
+    const M = MINI.jump, r = o.rand, L = o.level; this.goal = Math.round((M.goal[L] * o.factor) / 10) * 10; this.time = M.time[L]; this.v = M.speed[L]; this.hunter = o.side === 'hunter'; this.score = 0; this.x = 40; this.vy = 0; this.t = 0; this.safe = 1; this.jumps = 0; this.held = false; this.msgT = 0; this.dust = [];
+    // 코스는 시작할 때 모두 만들어 둔다. 대전에서는 두 사람이 똑같은 코스를 달린다.
+    this.roofs = [{ x: -60, w: 420, y: 165, c: 0 }]; this.items = []; this.blocks = []; let y = 165; const len = this.v * this.time * 1.5;
+    while (this.roofs.at(-1).x < len) { const p = this.roofs.at(-1), gap = this.v * (0.26 + r() * (0.2 + L * 0.04)), w = this.v * (0.85 + r() * 0.85); y = Math.max(125, Math.min(195, y + (r() - 0.5) * 60)); const q = { x: p.x + p.w + gap, w, y, c: Math.floor(r() * 3) }; this.roofs.push(q);
+      if (r() < 0.35 + L * 0.12) { const h = 16 + r() * 14; this.blocks.push({ x: q.x + w * (0.48 + r() * 0.18), w: 14, h, y }); for (const d of [-14, 8, 30]) this.items.push({ x: this.blocks.at(-1).x + d, y: y - h - 30 + Math.abs(d - 8) * 0.4 }); }
+      else if (r() < 0.75) for (let i = 0; i < 3; i++) this.items.push({ x: q.x + w * 0.35 + i * 22, y: y - 16 - (r() < 0.4 ? 34 : 0) }); if (r() < 0.5) this.items.push({ x: q.x - gap / 2, y: Math.min(y, p.y) - 46 }); }
+    this.y = 165; this.on = this.roofs[0]; this.passed = 0; [this.c, this.g] = canvas(root, 'g-jump', 400, 240); this.b = el('button', 'jumpB', root, '점프'); press(this.b, () => this.down(), () => this.up()); this.c.addEventListener('pointerdown', (e) => { e.preventDefault(); this.down(); }); for (const n of ['pointerup', 'pointercancel', 'pointerleave']) this.c.addEventListener(n, () => this.up());
+  }
+  down() { this.held = true; if (this.jumps < 2 && !this.over) { this.vy = this.jumps ? -285 : -315; this.jumps++; this.on = null; tone(this.jumps > 1 ? 320 : 240, this.jumps > 1 ? 560 : 420, 0.12, 'triangle', 0.1); buzz(8); for (let i = 0; i < 5; i++) this.dust.push({ x: this.x + Math.random() * 8 - 4, y: this.y, vx: -30 - Math.random() * 40, vy: -Math.random() * 40, t: 0.35 }); } }
+  up() { this.held = false; }
+  key(k, down) { if (['Space', 'KeyW', 'ArrowUp', 'KeyE'].includes(k)) down ? this.down() : this.up(); }
+  say(t, c) { this.msg = t; this.msgC = c; this.msgT = 0.7; }
+  fail(t) { this.score = Math.max(0, this.score - 20); this.say(`${t} −20`, '#ff8296'); sfx.hurt(); buzz(60); this.safe = 1.3; }
+  tick(dt) {
+    this.t += dt; this.safe -= dt; this.msgT -= dt; this.x += this.v * dt; const y0 = this.y; this.vy += (this.held && this.vy < 0 ? 640 : 1180) * dt; this.y += this.vy * dt; const R = this.roofs;
+    let on = null; for (const q of R) if (this.x + 6 > q.x && this.x - 6 < q.x + q.w && y0 <= q.y + 3 && this.y >= q.y) on = q; if (on) { this.y = on.y; this.vy = 0; if (!this.on) { this.jumps = 0; } this.on = on; } else if (this.on) { this.on = null; this.jumps = Math.max(1, this.jumps); }
+    // 처마에 부딪히거나 떨어지면 다음 지붕으로 옮겨 다시 시작
+    if (this.y > 262) { const q = R.find((a) => a.x > this.x - 20) || R.at(-1); this.x = q.x + 14; this.y = q.y - 40; this.vy = 0; this.jumps = 0; this.fail('추락'); }
+    while (R[this.passed + 1] && this.x > R[this.passed + 1].x + 12) { this.passed++; if (this.safe <= 0.2) { this.score += 20; } }
+    for (const b of this.blocks) if (!b.hit && Math.abs(b.x - this.x) < 11 && this.y > b.y - b.h + 3) { b.hit = true; if (this.safe <= 0) this.fail('충돌'); }
+    for (const i of this.items) if (!i.got && Math.abs(i.x - this.x) < 15 && Math.abs(i.y - (this.y - 13)) < 21) { i.got = true; this.score += 10; tone(660, 990, 0.12, 'sine', 0.08); }
+    for (const d of this.dust) { d.t -= dt; d.x += d.vx * dt; d.y += d.vy * dt; } this.dust = this.dust.filter((d) => d.t > 0); this.draw();
+  }
+  draw() {
+    const g = this.g, W = 400, H = 240, cx = this.x - 95; g.fillStyle = '#11153a'; g.fillRect(0, 0, W, H); g.fillStyle = '#23224f'; g.fillRect(0, 130, W, 110); g.fillStyle = '#dfe4ff'; for (let i = 0; i < 26; i++) g.fillRect((i * 97 + 31) % W, (i * 53) % 118, i % 5 ? 1 : 2, i % 5 ? 1 : 2);
+    g.fillStyle = '#e9ecff'; g.fillRect(312, 26, 34, 34); g.fillRect(306, 32, 46, 22); g.fillRect(318, 20, 22, 46); g.fillStyle = '#c4cbea'; g.fillRect(320, 34, 7, 6); g.fillRect(334, 46, 5, 5);
+    for (const [k, c, h, s] of [[0.15, '#1b1c45', 70, 46], [0.35, '#15153a', 48, 60]]) { g.fillStyle = c; const off = (cx * k) % s; for (let i = -1; i < W / s + 2; i++) { const n = Math.floor((cx * k) / s) + i, q = h + (((n * 7919) % 5) + 5) % 5 * 9; g.fillRect(i * s - off, H - q, s - 6, q); g.fillRect(i * s - off + 8, H - q - 9, s - 22, 9); } }
+    const RC = [['#8a4a43', '#6d3934'], ['#56628c', '#424c70'], ['#4d6f78', '#3a565e']];
+    for (const q of this.roofs) { const x = q.x - cx; if (x > W || x + q.w < 0) continue; g.fillStyle = '#c9b191'; g.fillRect(x + 6, q.y + 16, q.w - 12, H); g.fillStyle = '#6b4a35'; for (let a = 6; a < q.w - 8; a += 48) g.fillRect(x + a, q.y + 16, 5, H); g.fillStyle = '#ffb85c'; for (let a = 24; a < q.w - 26; a += 48) g.fillRect(x + a, q.y + 28, 14, 16); g.fillStyle = RC[q.c][1]; g.fillRect(x, q.y, q.w, 17); g.fillStyle = RC[q.c][0]; for (let a = 0; a < q.w; a += 12) g.fillRect(x + a, q.y, Math.min(10, q.w - a), 8); for (let a = 6; a < q.w - 4; a += 12) g.fillRect(x + a, q.y + 9, Math.min(10, q.w - a), 7); }
+    for (const b of this.blocks) { const x = b.x - cx; if (x < -20 || x > W + 20) continue; g.fillStyle = b.hit ? '#6a5450' : '#a5665c'; g.fillRect(x - 7, b.y - b.h, 14, b.h); g.fillStyle = '#d8d4e2'; g.fillRect(x - 9, b.y - b.h - 4, 18, 5); }
+    for (const i of this.items) { const x = i.x - cx; if (i.got || x < -10 || x > W + 10) continue; const f = Math.sin(this.t * 9 + i.x) * 1.5; g.fillStyle = this.hunter ? '#ffb454' : '#ff4a66'; g.fillRect(x - 4, i.y - 4 + f, 8, 9); g.fillRect(x - 2, i.y - 8 + f, 4, 5); g.fillStyle = '#fff3d0'; g.fillRect(x - 1.5, i.y - 1 + f, 3, 4); }
+    g.fillStyle = '#d8d4e2'; for (const d of this.dust) { g.globalAlpha = d.t * 2; g.fillRect(d.x - cx, d.y - 3, 4, 4); } g.globalAlpha = 1;
+    if (!(this.safe > 0 && this.t > 1 && Math.sin(this.t * 40) > 0.2)) { const x = 95, y = this.y, run = this.on ? Math.sin(this.t * 22) * 5 : 4; g.fillStyle = this.hunter ? '#3a271c' : '#15121b'; g.fillRect(x - 5 + run, y - 9, 4, 9); g.fillRect(x + 1 - run, y - 9, 4, 9); if (this.hunter) { g.fillStyle = '#4f6684'; g.fillRect(x - 7, y - 23, 13, 15); g.fillStyle = '#c4483c'; g.fillRect(x - 13, y - 23, 8, 4); } else { g.fillStyle = '#c41d44'; g.fillRect(x - 15, y - 23 + (this.on ? 0 : -3), 11, 14); g.fillStyle = '#4a3d64'; g.fillRect(x - 17, y - 25 + (this.on ? 0 : -3), 11, 14); g.fillStyle = '#383048'; g.fillRect(x - 7, y - 23, 13, 15); } g.fillStyle = this.hunter ? '#e4b28e' : '#e6e0f0'; g.fillRect(x - 5, y - 33, 11, 10); g.fillStyle = this.hunter ? '#26303e' : '#ff2440'; g.fillRect(x + 3, y - 30, 2, 3); if (this.hunter) { g.fillStyle = '#3c4a5e'; g.fillRect(x - 10, y - 35, 21, 3); g.fillRect(x - 5, y - 41, 11, 7); } else { g.fillStyle = '#17131f'; g.fillRect(x - 6, y - 36, 13, 4); g.fillRect(x - 7, y - 34, 4, 8); } }
+    if (this.msgT > 0) { g.textAlign = 'center'; g.font = '700 20px G'; g.fillStyle = INK; g.fillText(this.msg, 202, 72); g.fillStyle = this.msgC; g.fillText(this.msg, 200, 70); }
+  }
+}
+
 /* ---------- 4. 스도쿠 ---------- */
 class Sudoku {
   constructor(root, o) {
@@ -146,4 +187,4 @@ export class Omok {
     this.b.forEach((c, i) => c && st(i, c, 1)); if (this.ghost >= 0) { st(this.ghost, this.turn, 0.6); const x = (this.ghost % 11) * S + 15, y = Math.floor(this.ghost / 11) * S + 15; g.strokeStyle = '#e0213f'; g.lineWidth = 2; g.strokeRect(x - 14, y - 14, 28, 28); } if (this.last >= 0) { g.fillStyle = '#e0213f'; g.fillRect((this.last % 11) * S + 12, Math.floor(this.last / 11) * S + 12, 6, 6); } this.label();
   }
 }
-export const GAMES = { rhythm: Rhythm, mash: Mash, block: Block, sudoku: Sudoku, omok: Omok };
+export const GAMES = { rhythm: Rhythm, mash: Mash, block: Block, jump: Jump, sudoku: Sudoku, omok: Omok };

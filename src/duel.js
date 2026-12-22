@@ -19,7 +19,7 @@ export const duelOpen = () => !$('#duel').hidden;
 // 한 판을 실행하고 끝나면 done({ won, score })
 function run(id, o, done) {
   const M = MINI[id], root = $('#dStage'); root.innerHTML = ''; root.className = 'st-' + id; $('#dCard').hidden = true; $('#dPlay').hidden = false; $('#dName').textContent = o.label || M.name;
-  const g = new GAMES[id](root, { rand: rng(o.seed), level: o.level, factor: o.factor, two: o.two, me: o.me, foe: o.foe }), total = g.time * (o.timeMul || 1); let left = total, ended = false; const race = !!o.battle;
+  const g = new GAMES[id](root, { rand: rng(o.seed), level: o.level, factor: o.factor, two: o.two, side: o.side, me: o.me, foe: o.foe }), total = g.time * (o.timeMul || 1); let left = total, ended = false; const race = !!o.battle;
   const end = (won) => { if (ended) return; ended = true; g.over = true; cancelAnimationFrame(raf); setTimeout(() => { cur = null; done({ won, score: g.score, goal: g.goal, winner: g.winner }); }, 650); };
   const step = (dt) => {
     if (ended) return; g.tick(dt); if (total) left = id === 'rhythm' ? g.end - g.t : left - dt;
@@ -51,7 +51,7 @@ export function versus(id, level, back) {
   const seed = (Math.random() * 1e9) | 0, N = ['뱀파이어', '사냥꾼'], M = MINI[id]; $('#duel').hidden = false; $('#duel').dataset.side = 'vampire';
   const over = (t, sub) => { sfx.win(); card(`<h2>${t}</h2><p class="lead">${sub}</p><div class="row"><button id="dGo" class="main">다시 대결</button><button id="dBack">목록으로</button></div>`); btn('#dGo', () => versus(id, level, back)); btn('#dBack', () => { close(); back(); }); };
   if (id === 'omok') { card(`<p class="vs"><b>${N[0]}</b><i>대결</i><b class="foe">${N[1]}</b></p><h2>${M.name}</h2><p class="lead">뱀파이어가 검은 돌로 먼저 둡니다. 번갈아 두세요.</p><button id="dGo" class="main">시작</button>`); btn('#dGo', () => run(id, { two: true, level, factor: 1, seed }, (r) => over(r.winner ? `${N[r.winner - 1]} 승리` : '무승부', r.winner ? '다섯 개를 먼저 이었습니다' : '승부가 나지 않았습니다'))); return; }
-  const s = []; const turn = (i) => { card(`<h2>${N[i]} 차례</h2><p class="lead">${i ? `${N[0]}는 ${s[0]}점입니다. 기기를 넘겨받으세요.` : `${M.rule}. 두 사람이 똑같은 문제를 풉니다.`}</p><button id="dGo" class="main">시작</button>`); btn('#dGo', () => run(id, { level, factor: 1, seed, label: `${N[i]} · ${M.name}`, me: N[i], foe: N[1 - i] }, (r) => { s.push(r.score); if (i) over(s[0] === s[1] ? '무승부' : `${N[s[0] > s[1] ? 0 : 1]} 승리`, `${N[0]} ${s[0]}점 · ${N[1]} ${s[1]}점`); else turn(1); })); }; turn(0);
+  const s = []; const turn = (i) => { card(`<h2>${N[i]} 차례</h2><p class="lead">${i ? `${N[0]}는 ${s[0]}점입니다. 기기를 넘겨받으세요.` : `${M.rule}. 두 사람이 똑같은 문제를 풉니다.`}</p><button id="dGo" class="main">시작</button>`); btn('#dGo', () => run(id, { level, factor: 1, seed, side: i ? 'hunter' : 'vampire', label: `${N[i]} · ${M.name}`, me: N[i], foe: N[1 - i] }, (r) => { s.push(r.score); if (i) over(s[0] === s[1] ? '무승부' : `${N[s[0] > s[1] ? 0 : 1]} 승리`, `${N[0]} ${s[0]}점 · ${N[1]} ${s[1]}점`); else turn(1); })); }; turn(0);
 }
 // 대결 중에는 키 입력이 뒤쪽 게임으로 가지 않게 막는다
 for (const [t, d] of [['keydown', true], ['keyup', false]]) addEventListener(t, (e) => { if (!duelOpen()) return; e.stopPropagation(); if (cur) { if (/^(Space|Arrow)/.test(e.code)) e.preventDefault(); if (!e.repeat) cur.g.key(e.code, d); } else if (d && !e.repeat && (e.code === 'Enter' || e.code === 'Space')) { e.preventDefault(); $('#dGo')?.click(); } }, true);
