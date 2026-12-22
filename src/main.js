@@ -1,14 +1,15 @@
 import './style.css';
 import { Game } from './game.js';
 import { Input, opt, saveOpt } from './input.js';
-import { STAGES } from './config.js';
+import { STAGES, MATES } from './config.js';
+import { hero } from './hunt.js';
 import { unlock } from './audio.js';
 
 const $ = (s) => document.querySelector(s), show = (s, v) => { $(s).hidden = !v; };
 const set = (el, k, v) => { if (el['_' + k] !== v) { el['_' + k] = v; if (k === 'text') el.textContent = v; else if (k === 'html') el.innerHTML = v; else el.style[k] = v; } };
 const touch = matchMedia('(pointer:coarse)').matches;
 const input = new Input($('#touch'), $('#stick'), $('#stick i'));
-for (const k of ['attack', 'dash', 'jump', 'bat', 'feed']) input.bindButton($('#b-' + k), k);
+for (const k of ['attack', 'dash', 'jump', 'bat', 'feed', 'cross', 'zin', 'zout']) input.bindButton($('#b-' + k), k);
 
 let toastT;
 const ui = {
@@ -19,34 +20,59 @@ const ui = {
     set($('#orb'), 'left', (s.k * 100).toFixed(1) + '%'); set($('#orb'), 'background', s.k > 0.9 ? '#ffd58a' : '#e9ecff');
     const m = Math.max(0, Math.ceil(s.left)), tm = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
     set($('#obj'), 'text', s.left <= 0 ? '햇빛을 피해 관으로!' : s.open ? `관으로 복귀 · 일출까지 ${tm}` : `시민 흡혈 ${s.fed}/${s.goal} · 일출까지 ${tm}`);
-    $('#hud').classList.toggle('fly', s.fly);
+    if (s.hunt) set($('#obj'), 'text', `부하 ${s.fed}/${s.goal} 또는 뱀파이어 처치 · 일출까지 ${tm}`);
+    $('#hud').classList.toggle('fly', s.fly); $('#hud').classList.toggle('hunt', !!s.hunt);
     const f = $('#b-feed'); set(f, 'text', s.carry ? '흡혈' : '납치'); f.classList.toggle('ready', s.target || (s.carry && !s.fly)); f.classList.toggle('off', !s.target && !s.carry);
     set($('#b-bat s'), 'transform', `scaleY(${s.blood.toFixed(2)})`); set($('#b-bat span'), 'text', s.fly ? '해제' : '박쥐'); $('#b-bat').classList.toggle('full', s.blood >= 0.995 || s.fly); $('#b-dash').classList.toggle('off', !s.dash);
+    if (s.hunt) {
+      set(f, 'text', `마늘 ${s.items.garlic}`); f.classList.remove('ready'); f.classList.toggle('off', !s.items.garlic); const c = $('#b-cross'); set(c, 'text', `십자가 ${s.items.cross}`); c.classList.toggle('off', !s.items.cross);
+      set($('#b-bat span'), 'text', s.lampOn ? '등불 끔' : '등불 켬'); $('#b-bat').classList.toggle('full', s.lampOn); set($('#b-attack'), 'text', s.gun ? `발사 ${s.ammo}` : '찌르기');
+      const l = $('#lit'); set(l, 'text', s.bright ? '빛 속 · 공격력 온전함' : '어둠 속 · 공격력 40%'); l.classList.toggle('dark', !s.bright);
+      set($('#lv span'), 'text', `레벨 ${s.level}`); set($('#lv i'), 'transform', `scaleX(${s.xp.toFixed(2)})`); set($('#mates'), 'html', s.mates.map(([n, h, c]) => `<div style="--c:${c}">${n}<b><i style="transform:scaleX(${Math.max(0, h).toFixed(2)})"></i></b></div>`).join(''));
+    }
     set($('#feedbar'), 'visibility', s.feed > 0 ? 'visible' : 'hidden'); set($('#feedbar i'), 'transform', `scaleX(${Math.min(1, s.feed).toFixed(2)})`);
     set($('#fx-cross'), 'opacity', s.cross.toFixed(2)); set($('#fx-hurt'), 'opacity', Math.max(s.hurt, s.hp < 0.3 ? 0.45 : 0).toFixed(2)); set($('#fx-sun'), 'opacity', s.sun.toFixed(2));
-    const k = $('#mark'); set(k, 'visibility', s.inside ? 'hidden' : 'visible'); set(k, 'transform', `translate(${(s.mx * innerWidth).toFixed(0)}px,${(s.my * innerHeight).toFixed(0)}px) translate(-50%,-50%)`); k.classList.toggle('open', s.open); set($('#mark span'), 'text', `관 ${s.dist}m`);
+    const k = $('#mark'); set(k, 'visibility', s.inside ? 'hidden' : 'visible'); set(k, 'transform', `translate(${(s.mx * innerWidth).toFixed(0)}px,${(s.my * innerHeight).toFixed(0)}px) translate(-50%,-50%)`); k.classList.toggle('open', s.open || !!s.reveal || !!s.scream || !!s.lord); set($('#mark span'), 'text', s.hunt ? `${s.scream ? '비명' : s.lord ? '뱀파이어 흔적' : '부하 흔적'} ${s.dist}m` : `관 ${s.dist}m`);
+  },
+  pick(h) {
+    $('#luT').textContent = `레벨 ${h.level} 달성`; show('#hud', false); show('#levelup', true); input.reset(); input.releaseStick();
+    $('#cards').innerHTML = Object.entries(MATES).map(([k, m]) => `<button data-a="${k}" class="a-${k}"><strong>${m.name}</strong><span>${m.desc}</span></button>`).join('');
+    // 전투 중 연타로 잘못 고르지 않도록 잠깐 잠근다
+    const t = performance.now(); $('#cards').querySelectorAll('button').forEach((b) => (b.onclick = () => { if (performance.now() - t < 450) return; show('#levelup', false); show('#hud', true); input.takeGyroLook(); game.hunt.choose(b.dataset.a); }));
   },
   end(r) {
     show('#hud', false); show('#end', true);
-    $('#endT').textContent = r.win ? (r.last ? '모든 밤을 살아남았습니다' : '무사히 관에 들었습니다') : '밤이 끝났습니다';
+    $('#endT').textContent = r.win ? (r.last ? '모든 밤을 살아남았습니다' : r.hunt ? '사냥을 마쳤습니다' : '무사히 관에 들었습니다') : '밤이 끝났습니다';
     $('#endP').textContent = r.win ? `${r.score.toLocaleString()}점` : r.why;
-    $('#endS').innerHTML = [['흡혈', `${r.fed}명`], ['쓰러뜨린 적', `${r.kills}명`], ['남은 체력', r.hp], ['일출까지', `${Math.ceil(r.left)}초`]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
-    if (r.win && !r.last) { opt.unlocked = Math.max(opt.unlocked || 0, stage + 1); saveOpt(); }
+    $('#endS').innerHTML = (r.rows || [['흡혈', `${r.fed}명`], ['쓰러뜨린 적', `${r.kills}명`], ['남은 체력', r.hp], ['일출까지', `${Math.ceil(r.left)}초`]]).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+    if (r.win && !r.last) { opt[lockKey()] = Math.max(opt[lockKey()] || 0, stage + 1); saveOpt(); }
     next = r.win && !r.last ? stage + 1 : stage; $('#again').textContent = r.win && !r.last ? '다음 밤으로' : '다시 도전';
   },
 };
 
 const game = new Game($('#cv'), input, ui);
-let stage = Math.min(opt.unlocked || 0, STAGES.length - 1), next = 0;
+let side = opt.side === 'hunter' ? 'hunter' : 'vampire', next = 0;
+const lockKey = () => (side === 'hunter' ? 'unlockedH' : 'unlocked'), open = () => Math.min(opt[lockKey()] || 0, STAGES.length - 1);
+let stage = open();
 
 function drawStages() {
-  $('#stages').innerHTML = STAGES.map((s, i) => `<button data-i="${i}" aria-pressed="${i === stage}" ${i > (opt.unlocked || 0) ? 'disabled style="opacity:.4"' : ''}>${s.name}</button>`).join('');
-  $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; drawStages(); building(() => game.load(stage)); }));
+  $('#stages').innerHTML = STAGES.map((s, i) => `<button data-i="${i}" aria-pressed="${i === stage}" ${i > open() ? 'disabled style="opacity:.4"' : ''}>${s.name}</button>`).join('');
+  $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; drawStages(); building(() => game.load(stage, 'vampire')); }));
 }
-$('#howto').innerHTML = (touch
-  ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '핸들처럼 기울여 선회']]
-  : [['WASD', '이동, 비행 방향'], ['마우스 드래그', '시점 회전'], ['J / K / Space', '할퀴기 / 대시 / 점프'], ['F / E', '박쥐 변신 / 납치, 길게 흡혈']]
-).map(([a, b]) => `<div><b>${a}</b> ${b}</div>`).join('');
+const HOW = {
+  vampire: touch ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전, 두 손가락으로 확대·축소'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '핸들처럼 기울여 선회']]
+    : [['WASD', '이동, 비행 방향'], ['드래그 / 휠', '시점 회전 / 확대·축소'], ['J / K / Space', '할퀴기 / 대시 / 점프'], ['F / E', '박쥐 변신 / 납치, 길게 흡혈']],
+  hunter: [...(touch ? [['왼쪽 / 오른쪽 화면', '이동 / 시점'], ['자이로', '폰을 돌려 조준']] : [['WASD, 드래그', '이동, 시점'], ['J / K / F', '공격 / 대시 / 등불']]), ['빛', '어둠 속에서는 공격력이 40%로 떨어짐'], [touch ? '마늘, 십자가' : 'E / Q', touch ? '바닥에 숨겨 두는 함정' : '마늘 / 십자가 숨기기']],
+};
+function drawSide() {
+  document.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.side === side));
+  $('#lead').textContent = side === 'hunter' ? '해가 뜨기 전에 부하 셋을 사냥하거나, 뱀파이어를 쓰러뜨리세요.' : '세 명의 피를 마시고, 해가 뜨기 전에 관으로 돌아가세요.';
+  $('#howto').innerHTML = HOW[side].map(([a, b]) => `<div><b>${a}</b> ${b}</div>`).join('');
+  show('#hero', side === 'hunter'); const h = hero(); document.querySelectorAll('[data-w]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.w === h.weapon));
+  $('#roster').textContent = `레벨 ${h.level} · 동료 ${h.mates.length ? h.mates.map((m) => `${m.name}(${MATES[m.attr].name})`).join(', ') : '없음'}${h.fallen.length ? ` · 전사 ${h.fallen.map((m) => m.name).join(', ')}` : ''}`; drawStages();
+}
+document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { side = opt.side = b.dataset.side; saveOpt(); stage = open(); drawSide(); }));
+document.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => { hero().weapon = b.dataset.w; saveOpt(); drawSide(); }));
 
 document.querySelectorAll('[data-opts]').forEach((box) => {
   box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 상하 반전</label><label><input type="checkbox" data-k="sound"> 소리</label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>`;
@@ -56,8 +82,9 @@ document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input',
 
 // 마을의 그림자를 굽는 동안 안내를 띄운다
 function building(f) { if (game.si === stage) return f(); show('#build', true); setTimeout(() => { f(); show('#build', false); }, 40); }
-function begin(i) { stage = i; building(() => { for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); game.start(i); }); }
-function toMenu() { for (const s of ['#end', '#pause', '#hud']) show(s, false); show('#title', true); stage = Math.min(stage, opt.unlocked || 0); game.load(stage); game.mode = 'menu'; drawStages(); }
+function begin(i) { stage = i; building(() => { for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); setHud(); game.start(i, side); }); }
+function setHud() { const h = side === 'hunter'; for (const q of ['#lit', '#lv', '#b-cross']) show(q, h); show('#aim', h && hero().weapon === 'gun'); $('#blN').textContent = h ? '기름' : '혈액'; $('#mates').innerHTML = ''; $('#mates')._html = ''; $('#b-attack')._text = null; $('#b-attack').textContent = '할퀴기'; }
+function toMenu() { for (const s of ['#end', '#pause', '#hud']) show(s, false); show('#title', true); stage = Math.min(stage, open()); game.load(stage, 'vampire'); game.mode = 'menu'; drawSide(); }
 function pause(on) { if (on && game.mode !== 'play') return; if (!on && game.mode !== 'pause') return; game.mode = on ? 'pause' : 'play'; show('#pause', on); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } }
 
 $('#play').onclick = async () => {
@@ -74,7 +101,7 @@ $('#resume').onclick = () => pause(false); $('#pauseB').onclick = () => pause(tr
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
 addEventListener('orientationchange', () => setTimeout(() => input.recenter(), 400));
 
-drawStages(); syncOpts();
+drawSide(); syncOpts();
 input.initPlatform().then((s) => { if (s === 'unavailable' && touch) show('#gyroNote', true); });
 let last = performance.now();
 function loop(now) {
@@ -83,4 +110,4 @@ function loop(now) {
   game.frame(dt); if (!window.__hold) requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
-if (import.meta.env.DEV || location.hash === '#test') Object.assign(window, { __game: game, __input: input, __begin: begin });
+if (import.meta.env.DEV || location.hash === '#test') Object.assign(window, { __game: game, __input: input, __begin: (i, s) => { if (s) side = s; begin(i); } });

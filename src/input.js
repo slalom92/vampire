@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { GYRO } from './config.js';
+import { GYRO, ZOOM } from './config.js';
 
 const load = () => { try { return JSON.parse(localStorage.getItem('vampire-opt')) || {}; } catch { return {}; } };
-export const opt = { gyro: true, sens: 1, invert: false, sound: true, quality: 'auto', ...load() };
+export const opt = { gyro: true, sens: 1, invert: false, sound: true, quality: 'auto', zoom: 1, ...load() };
 export const saveOpt = () => { try { localStorage.setItem('vampire-opt', JSON.stringify(opt)); } catch { /* 저장 불가 환경 */ } };
 
 const D = Math.PI / 180;
@@ -14,10 +14,15 @@ export class Input {
     this.q = new THREE.Quaternion(); this.last = null;
     this.bindTouch(stage, stick, knob); this.bindKeys();
   }
+  // 값이 클수록 멀리서 본다. 저장은 손을 멈춘 뒤 한 번만.
+  zoomBy(k) { opt.zoom = Math.max(ZOOM.min, Math.min(ZOOM.max, opt.zoom * k)); clearTimeout(this.zoomT); this.zoomT = setTimeout(saveOpt, 400); }
+  zoomTick(dt) {
+    for (const [n, s] of [['zin', -1], ['zout', 1]]) { if (this.take(n)) this.zoomBy(1 + s * ZOOM.step); else if (this.held.has(n)) this.zoomBy(Math.exp(s * ZOOM.speed * dt)); }
+  }
   reset() { this.pressed.clear(); this.held.clear(); this.keys.clear(); this.move.x = this.move.y = 0; this.lookX = this.lookY = 0; }
 
   bindTouch(el, stick, knob) {
-    let js = null, look = null; const R = 52;
+    let js = null, look = null, pin = null; const R = 52;
     const show = (x, y) => { stick.style.transform = `translate(${x}px,${y}px)`; stick.classList.add('on'); };
     const release = () => { js = null; this.move.x = this.move.y = 0; stick.classList.remove('on'); knob.style.transform = ''; };
     this.releaseStick = release;
@@ -25,6 +30,7 @@ export class Input {
       const touch = e.pointerType !== 'mouse';
       if (touch && !js && e.clientX < innerWidth * 0.45) { js = { id: e.pointerId, x: e.clientX, y: e.clientY }; show(js.x, js.y); }
       else if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      else if (touch && !pin) pin = { id: e.pointerId, x: e.clientX, y: e.clientY }; // 오른쪽에 두 번째 손가락 → 벌려서 확대
       try { el.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 */ }
     });
     el.addEventListener('pointermove', (e) => {
@@ -32,11 +38,15 @@ export class Input {
         let dx = e.clientX - js.x, dy = e.clientY - js.y; const l = Math.hypot(dx, dy);
         if (l > R) { dx *= R / l; dy *= R / l; }
         knob.style.transform = `translate(${dx}px,${dy}px)`; this.move.x = dx / R; this.move.y = -dy / R;
+      } else if (pin && look && (e.pointerId === pin.id || e.pointerId === look.id)) {
+        const q = e.pointerId === pin.id ? pin : look, d0 = Math.hypot(pin.x - look.x, pin.y - look.y); q.x = e.clientX; q.y = e.clientY;
+        const d1 = Math.hypot(pin.x - look.x, pin.y - look.y); if (d0 > 12 && d1 > 12) this.zoomBy(d0 / d1);
       } else if (look && e.pointerId === look.id) {
         this.lookX -= (e.clientX - look.x) * 0.0062; this.lookY -= (e.clientY - look.y) * 0.005; look.x = e.clientX; look.y = e.clientY;
       }
     });
-    const end = (e) => { if (js && e.pointerId === js.id) release(); if (look && e.pointerId === look.id) look = null; };
+    const end = (e) => { if (js && e.pointerId === js.id) release(); if (pin && e.pointerId === pin.id) pin = null; else if (look && e.pointerId === look.id) { look = pin; pin = null; } };
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomBy(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.002)); }, { passive: false });
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
@@ -47,7 +57,7 @@ export class Input {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   bindKeys() {
-    const map = { KeyJ: 'attack', KeyK: 'dash', ShiftLeft: 'dash', Space: 'jump', KeyF: 'bat', KeyE: 'feed', Escape: 'pause' };
+    const map = { KeyJ: 'attack', KeyK: 'dash', ShiftLeft: 'dash', Space: 'jump', KeyF: 'bat', KeyE: 'feed', KeyQ: 'cross', Equal: 'zin', NumpadAdd: 'zin', Minus: 'zout', NumpadSubtract: 'zout', Escape: 'pause' };
     addEventListener('keydown', (e) => { if (map[e.code]) { if (!e.repeat) this.pressed.add(map[e.code]); this.held.add(map[e.code]); if (e.code === 'Space') e.preventDefault(); } this.keys.add(e.code); });
     addEventListener('keyup', (e) => { if (map[e.code]) this.held.delete(map[e.code]); this.keys.delete(e.code); });
     addEventListener('blur', () => { this.keys.clear(); this.held.clear(); });

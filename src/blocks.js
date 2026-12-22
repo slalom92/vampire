@@ -92,7 +92,7 @@ export function blockMaterial(texture) {
   const mat = new THREE.ShaderMaterial({
     lights: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, {
-      map: { value: null }, sky: { value: new THREE.Color() }, fogC: { value: new THREE.Color() }, fogD: { value: 0.0125 }, moonC: { value: new THREE.Color() }, sunC: { value: new THREE.Color() }, inC: { value: new THREE.Color() }, inD: { value: new THREE.Vector3(0, 1, 0) }, time: { value: 0 },
+      map: { value: null }, sky: { value: new THREE.Color() }, fogC: { value: new THREE.Color() }, fogD: { value: 0.0125 }, moonC: { value: new THREE.Color() }, sunC: { value: new THREE.Color() }, inC: { value: new THREE.Color() }, inD: { value: new THREE.Vector3(0, 1, 0) }, time: { value: 0 }, lan: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
     }]),
     vertexShader: `attribute vec3 col; attribute vec2 mt; attribute vec4 lit; varying vec3 vC; varying vec4 vL; varying vec2 vU; varying vec3 vW; varying vec3 vN; flat varying vec2 vM;
       #include <common>
@@ -103,7 +103,7 @@ export function blockMaterial(texture) {
         #include <defaultnormal_vertex>
         #include <shadowmap_vertex>
       }`,
-    fragmentShader: `precision highp sampler2DArray; uniform sampler2DArray map; uniform vec3 sky,fogC,moonC,sunC,inC,inD; uniform float fogD,time;
+    fragmentShader: `precision highp sampler2DArray; uniform sampler2DArray map; uniform vec3 sky,fogC,moonC,sunC,inC,inD; uniform float fogD,time; uniform vec4 lan[3];
       varying vec3 vC; varying vec4 vL; varying vec2 vU; varying vec3 vW; varying vec3 vN; flat varying vec2 vM;
       #include <common>
       #include <packing>
@@ -117,6 +117,7 @@ export function blockMaterial(texture) {
         vec3 t=texture(map,vec3(uv,vM.x)).rgb*1.5, N=normalize(vN), V=cameraPosition-vW; float d=length(V); V/=d;
         float ao=vL.x, sh=getShadowMask(), flick=.95+.05*sin(time*9.+floor(vW.x/24.)*7.+floor(vW.z/24.)*3.);
         vec3 dirL=(moonC*vL.z+sunC*vL.w)*sh, lamp=vec3(1.3,.68,.27)*vL.y*4.*flick;
+        for(int i=0;i<3;i++){ vec3 q=lan[i].xyz-vW; float r=length(q), k=max(0.,1.-r/8.5); lamp+=vec3(1.3,.74,.34)*k*k*(.12+.88*max(dot(N,q/max(r,.01)),0.))*lan[i].w*2.4; }
         vec3 L=sky*(.62+.38*N.y)*ao+dirL+lamp*mix(.55,1.,ao);
         vec3 c=vC*t*L;
         // 젖은 돌바닥과 물의 반짝임

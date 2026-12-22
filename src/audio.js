@@ -16,6 +16,7 @@ function noise(dur, freq, vol = 0.12) {
   s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; g.gain.value = vol; s.connect(f).connect(g).connect(ac.destination); s.start();
 }
 export const sfx = {
+  shot: () => { noise(0.22, 1500, 0.5); tone(170, 45, 0.2, 'square', 0.14); },
   slash: () => noise(0.12, 2600, 0.2), hit: () => { noise(0.1, 700, 0.35); tone(180, 60, 0.12, 'square', 0.1); },
   hurt: () => tone(240, 70, 0.25, 'sawtooth', 0.12), dash: () => noise(0.18, 1200, 0.16), jump: () => tone(220, 380, 0.1, 'triangle', 0.07),
   bat: () => { noise(0.3, 900, 0.2); tone(300, 900, 0.25, 'triangle', 0.08); }, flap: () => noise(0.09, 350, 0.09),

@@ -7,6 +7,7 @@ import { makeVampire, makeHunter, makePriest, makeCitizen, makeBat, makeCoffin, 
 import { Post, QUALITY, makeClouds, makeHills } from './gfx.js';
 import { rng } from './util.js';
 import { opt } from './input.js';
+import { Hunt } from './hunt.js';
 import { sfx, buzz } from './audio.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
@@ -31,6 +32,7 @@ export class Game {
     this.cam = new THREE.PerspectiveCamera(68, 1, 0.1, 420);
     const glow = glowTexture(), add = { map: glow, blending: THREE.AdditiveBlending, depthWrite: false };
     this.shared = { glow, halo: new THREE.SpriteMaterial({ ...add, color: 0xff9a40, opacity: 0.34 }), mistMat: new THREE.SpriteMaterial({ map: mistTexture(), color: 0x8f9be0, opacity: 0.2, depthWrite: false }), smokeMat: new THREE.SpriteMaterial({ map: glow, depthWrite: false, transparent: true }), plantMat: plantMaterial(plantTexture()), flyMat: flyMaterial(), blockMat: blockMaterial(blockTextures()) };
+    this.shared.plantMat.uniforms.lan.value = this.shared.blockMat.uniforms.lan.value;
     this.hemi = new THREE.HemisphereLight(0x8f9cff, 0x4a4060, 1.9); this.sunL = new THREE.DirectionalLight(0xffffff, 2);
     const sc = this.sunL.shadow; sc.mapSize.set(1024, 1024); Object.assign(sc.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 90 }); sc.bias = -0.0008; sc.normalBias = 0.03; sc.radius = 2.5;
     this.lampL = new THREE.PointLight(0xffa04a, 0, 11, 1.1); this.scene.add(this.hemi, this.sunL, this.sunL.target, this.lampL);
@@ -80,7 +82,8 @@ export class Game {
   }
 
   /* ---------- 스테이지 준비 ---------- */
-  load(i) {
+  load(i, side = this.side || 'vampire') {
+    this.side = side; this.hunt = null;
     if (this.level) { this.scene.remove(this.level); this.level.traverse((o) => { if (o.userData.own) o.geometry.dispose(); }); }
     if (!this.world || this.si !== i) { // 같은 마을이면 다시 굽지 않는다
       if (this.world) { this.scene.remove(this.world.group); this.world.group.traverse((o) => { if (o.geometry && !o.isSprite) o.geometry.dispose(); if (o.userData.tmp) o.material.dispose(); }); }
@@ -94,6 +97,7 @@ export class Game {
     this.camYaw = Math.PI; this.camPitch = -0.17; this.camD = 6; this.shake = 0; this.stop = 0;
     this.t = 0; this.fed = 0; this.open = false; this.lidT = 0; this.crossI = 0; this.hurtI = 0; this.sunI = 0; this.beat = 0; this.warned = false; this.kills = 0; this.tips = new Set();
     this.npcs = [];
+    if (side === 'hunter') { this.hunt = new Hunt(this, rng(1700 + i * 53)); this.updateSky(); this.placeCamera(1); return; }
     const R = rng(900 + i * 31), spots = [];
     for (const x of NODES) for (const z of NODES) if (Math.hypot(x + 36, z + 36) > 28) spots.push([x, z]);
     const take = (f = () => true) => { const c = spots.filter(([x, z]) => f(x, z)); const s = c[Math.floor(R() * c.length)] || spots[0]; if (spots.length > 1) spots.splice(spots.indexOf(s), 1); return s; };
@@ -117,7 +121,7 @@ export class Game {
     if (kind === 'priest') { const g = n.halo = spr(0xa9c8ff, 3.6, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.5 }); g.position.set(0, 1.4, -0.65); }
     this.npcs.push(n); return n;
   }
-  start(i) { this.load(i); this.mode = 'play'; this.input.reset(); this.input.takeGyroLook(); this.say('관에서 깨어났습니다. 첫 먹잇감은 묘지 앞 길에 있습니다.', 4.5); }
+  start(i, side) { this.load(i, side); this.mode = 'play'; this.input.reset(); this.input.takeGyroLook(); this.say(this.hunt ? '해가 뜨기 전에 부하 3명이나 뱀파이어를 사냥하세요. 흔적 표시를 따라가면 됩니다.' : '관에서 깨어났습니다. 첫 먹잇감은 묘지 앞 길에 있습니다.', 4.5); }
   say(t, s = 2.6, bad = false) { this.ui.toast(t, s, bad); }
   tip(k, t, s = 4) { if (this.si === 0 && !this.tips.has(k)) { this.tips.add(k); this.say(t, s); } }
 
@@ -164,13 +168,13 @@ export class Game {
     p.inv -= dt; p.dashCd -= dt; p.atkCd -= dt; p.atkT += dt;
     const look = this.input.takeGyroLook();
     const lx = this.input.lookX + (p.fly ? 0 : look.x), ly = this.input.lookY + (p.fly ? 0 : look.y); this.input.lookX = this.input.lookY = 0;
-    this.camYaw += lx; this.camPitch = clamp(this.camPitch + ly, -1.15, 0.75);
-    if (this.input.take('bat')) this.toggleBat();
-    if (p.fly) this.fly(dt, lx); else this.walk(dt);
-    this.feed(dt);
+    this.input.zoomTick(dt); this.camYaw += lx; this.camPitch = clamp(this.camPitch + ly, -1.15, 0.75);
+    if (this.hunt) { this.hunt.update(dt); if (this.mode !== 'play') return; this.walk(dt); }
+    else { if (this.input.take('bat')) this.toggleBat(); if (p.fly) this.fly(dt, lx); else this.walk(dt); this.feed(dt); }
     for (const n of this.npcs) this.npc(n, dt);
     this.npcs = this.npcs.filter((n) => !n.gone);
     this.placeCamera(dt); this.pose(dt); this.dangers(dt); this.coffinCheck(dt); this.hud();
+    if (this.hunt?.won && !this.hunt.pending) this.finish(true);
     if (p.hp <= 0) this.finish(false, this.lastHit || '밤이 당신을 삼켰습니다.');
   }
 
@@ -212,7 +216,9 @@ export class Game {
       const l = m > 0.1; p.dx = l ? wx / m : -Math.sin(p.yaw); p.dz = l ? wz / m : -Math.cos(p.yaw); sfx.dash(); this.fx.burst(p.pos.x, p.pos.y + 0.6, p.pos.z, '#7a1732', 8, 2);
     }
     if (this.input.take('jump') && p.ground && !feeding) { p.vel.y = P.jump; p.ground = false; sfx.jump(); }
-    if (this.input.take('attack') && p.atkCd <= 0 && !p.carry && !feeding) this.claw();
+    const hit = this.input.take('attack');
+    if (this.hunt) { if ((hit || (this.hunt.gun && this.input.held.has('attack'))) && p.atkCd <= 0) this.hunt.attack(); }
+    else if (hit && p.atkCd <= 0 && !p.carry && !feeding) this.claw();
     let vx = 0, vz = 0;
     if (p.dashT > 0) { p.dashT -= dt; vx = p.dx * P.dashSpeed; vz = p.dz * P.dashSpeed; p.vel.y = 0; }
     else if (!feeding) {
@@ -303,6 +309,7 @@ export class Game {
   }
   snap(n) { const f = (v) => NODES.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)); n.node = [f(n.pos.x), f(n.pos.z)]; n.prev = null; }
   npc(n, dt) {
+    if (n.state === 'bat' && !n.dead) { this.hunt.batMove(n, dt); return; }
     const p = this.p, m = n.m; n.moving = false; n.timer += dt; n.hitT -= dt;
     const d = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z);
     if (n.kx || n.kz) { this.slide(n, n.kx * dt, 0, n.kz * dt); const k = Math.exp(-9 * dt); n.kx *= k; n.kz *= k; if (Math.hypot(n.kx, n.kz) < 0.2) n.kx = n.kz = 0; }
@@ -320,18 +327,21 @@ export class Game {
       m.g.position.copy(n.pos); return;
     }
     if (n.kind === 'citizen') {
-      if (n.state === 'fall') { if (n.landed) { n.state = 'flee'; n.timer = 0; this.snap(n); sfx.scream(); this.noise(n.pos, 30); } }
+      if (this.hunt && n.state === 'walk') { this.roam(n, 1.9, dt); }
+      else if (n.state === 'fall') { if (n.landed) { n.state = 'flee'; n.timer = 0; this.snap(n); sfx.scream(); this.noise(n.pos, 30); } }
       else if (n.state === 'walk') {
         this.roam(n, 1.9, dt);
         const scary = p.carry || p.feedT > 0;
         if (!p.fly && ((scary && this.sees(n, 14, 1.1)) || (d < (this.inLight(p.pos) ? 7 : 4.2) && this.sees(n, 7, 0.95)))) { n.state = 'flee'; n.timer = 0; this.snap(n); sfx.scream(); this.noise(n.pos, 34); }
       } else if (n.state === 'flee') {
-        const ax = n.pos.x + (n.pos.x - p.pos.x) * 4, az = n.pos.z + (n.pos.z - p.pos.z) * 4; this.roam(n, 4.6, dt, { x: ax, z: az });
+        const f = (n.from || p).pos, ax = n.pos.x + (n.pos.x - f.x) * 4, az = n.pos.z + (n.pos.z - f.z) * 4; this.roam(n, 4.6, dt, { x: ax, z: az });
         if (n.timer > 7) { n.state = 'walk'; n.wait = 0.5; }
       }
-      n.mark.visible = d < 46 && !p.carry; n.mark.material.color.set(n.state === 'flee' ? 0xffd23f : 0xff3350); const k = clamp(d / 22, 0.8, 1.9) * 0.3; n.mark.scale.set(k, k, 1);
+      n.mark.visible = !this.hunt && d < 46 && !p.carry; n.mark.material.color.set(n.state === 'flee' ? 0xffd23f : 0xff3350); const k = clamp(d / 22, 0.8, 1.9) * 0.3; n.mark.scale.set(k, k, 1);
       if (n === this.target) n.mark.scale.multiplyScalar(1.7);
     } else if (n.kind === 'hunter') this.hunter(n, d, dt);
+    else if (n.kind === 'mate') this.hunt.mateAI(n, dt);
+    else if (this.hunt) this.hunt.foeAI(n, dt);
     else {
       const saw = d < PRIEST.crossRange * 0.8 && this.sees(n, PRIEST.crossRange * 0.8, 1.2);
       if (saw) n.yaw = turnTo(n.yaw, yawOf(p.pos.x - n.pos.x, p.pos.z - n.pos.z), 1.5 * dt); else this.roam(n, PRIEST.walk, dt);
@@ -339,7 +349,7 @@ export class Game {
     }
     const lift = n.kind === 'citizen' && n.state === 'flee';
     if (n.kind === 'priest') { const s = n.moving ? Math.sin(n.t) * 0.4 : 0; m.legL.rotation.x = s; m.legR.rotation.x = -s; m.b.position.y = Math.abs(s) * 0.05; }
-    else { swing(m, n.t, n.moving ? (lift ? 0.9 : 0.55) : 0); if (lift) m.armL.rotation.x = m.armR.rotation.x = 2.7; if (n.kind === 'hunter') m.armR.rotation.x = n.arm ?? m.armR.rotation.x; }
+    else { swing(m, n.t, n.moving ? (lift ? 0.9 : 0.55) : 0); if (lift) m.armL.rotation.x = m.armR.rotation.x = 2.7; if (n.arm !== undefined) { m.armR.rotation.x = n.arm; m.armR.low.rotation.x = 0.1; if (n.kind === 'vampire' || n.kind === 'thrall') m.armL.rotation.x = n.arm * 0.7; } }
     if (n.bar) { n.bar.visible = n.hp < n.max; n.bar.scale.set((1.1 * n.hp) / n.max, 0.11, 1); }
     m.g.position.copy(n.pos); m.g.rotation.y = n.yaw;
     const red = n.hitT > 0 ? 1.12 : n.state === 'windup' ? 1 + Math.sin(this.time * 40) * 0.05 : 1; m.g.scale.setScalar(red);
@@ -375,6 +385,7 @@ export class Game {
 
   /* ---------- 십자가, 햇빛 ---------- */
   dangers(dt) {
+    if (this.hunt) { this.hurtI = Math.max(0, this.hurtI - dt * 2); this.crossI = 0; this.sunI = 0; const left = this.st.night - this.t; if (left < SUN.warnAt && !this.warned) { this.warned = true; sfx.bell(2); this.say('곧 해가 뜹니다. 해가 뜨면 사냥감이 숨어 버립니다!', 4, true); } if (left <= 0) this.finish(false, '해가 떠서 뱀파이어들이 모두 숨어 버렸습니다.'); if (this.p.hp < 30 && this.time - this.beat > 0.85) { this.beat = this.time; sfx.heart(); } return; }
     const p = this.p, q = new THREE.Vector3(); let on = 0;
     this.cam.updateMatrixWorld();
     for (const n of this.npcs) if (n.kind === 'priest' && !n.dead) {
@@ -397,6 +408,7 @@ export class Game {
     if (p.hp < 30 && this.time - this.beat > 0.85) { this.beat = this.time; sfx.heart(); }
   }
   coffinCheck(dt) {
+    if (this.hunt) return;
     const c = this.world.coffin, p = this.p, d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
     this.lidT = clamp(this.lidT + (this.open ? dt : -dt), 0, 1); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3;
     this.coffin.beam.material.uniforms.time.value = this.time;
@@ -425,13 +437,17 @@ export class Game {
     L.target.position.set(Math.round(p.pos.x / step) * step, p.pos.y, Math.round(p.pos.z / step) * step); L.position.copy(L.target.position).addScaledVector(this.lit, 45);
     for (const q of this.world.lamps) { const d = Math.hypot(q.x - p.pos.x, q.z - p.pos.z); if (d < bd) { bd = d; best = q; } }
     if (best) this.lampL.position.set(best.x, best.y - 0.4, best.z); this.lampL.intensity = best ? 13 * (1 - bd / 11) * (0.95 + 0.05 * Math.sin(t * 9)) : 0;
+    const U = this.shared.blockMat.uniforms.lan.value, list = this.hunt && this.mode !== 'menu' ? this.hunt.lamps() : []; if (this.hunt?.burstAt) list.unshift([this.hunt.burstAt.x, this.hunt.burstAt.y, this.hunt.burstAt.z, this.hunt.burstAt.t * 6]); else if (this.hunt?.flash) list.unshift([p.pos.x, p.pos.y + 1.4, p.pos.z, 2]);
+    for (let i = 0; i < 3; i++) list[i] ? U[i].set(...list[i].slice(0, 3), list[i][3] * (0.94 + 0.06 * Math.sin(t * 11 + i * 2))) : U[i].set(0, -99, 0, 0);
+    if (list.length && this.lampL.intensity < 7) { this.lampL.position.set(U[0].x, U[0].y + 0.7, U[0].z); this.lampL.intensity = 7 * Math.min(1.4, U[0].w); }
     this.shared.blockMat.uniforms.time.value = this.shared.plantMat.uniforms.time.value = this.shared.flyMat.uniforms.time.value = t; this.shared.plantMat.uniforms.who.value.copy(p.pos); this.clouds.rotation.y = t * 0.004; animateWorld(this.world, t, this.shared.blockMat.uniforms.fogC.value);
   }
 
   /* ---------- 카메라, 자세, 화면 ---------- */
   placeCamera(dt) {
     const p = this.p, c = Math.cos(this.camPitch), f = v3(-Math.sin(this.camYaw) * c, Math.sin(this.camPitch), -Math.cos(this.camYaw) * c), e = this.eye(p, p.fly ? 1.1 : 2.45);
-    const want = p.fly ? 7 : p.carry ? 5 : 5.6, hit = this.col.ray(e.x, e.y, e.z, -f.x, -f.y, -f.z, want + 0.4) - 0.4;
+    if (this.hunt?.gun) { const s = Math.min(0.75, this.col.ray(e.x, e.y, e.z, Math.cos(this.camYaw), 0, -Math.sin(this.camYaw), 1.2) - 0.35); if (s > 0) { e.x += Math.cos(this.camYaw) * s; e.z -= Math.sin(this.camYaw) * s; } }
+    const want = (p.fly ? 7 : p.carry ? 5 : 5.6) * opt.zoom, hit = this.col.ray(e.x, e.y, e.z, -f.x, -f.y, -f.z, want + 0.4) - 0.4;
     this.camD = hit < this.camD ? Math.max(0.6, hit) : lerp(this.camD, Math.min(want, hit), 1 - Math.exp(-5 * dt));
     this.cam.position.copy(e).addScaledVector(f, -this.camD); this.cam.position.y = Math.max(0.35, this.cam.position.y);
     if (this.shake > 0) { this.shake -= dt; const s = Math.max(0, this.shake) * 0.35; this.cam.position.x += (Math.random() - 0.5) * s; this.cam.position.y += (Math.random() - 0.5) * s; }
@@ -445,7 +461,8 @@ export class Game {
     } else {
       b.g.position.copy(p.pos); b.g.rotation.y = p.yaw; swing(b, p.walkT, p.moving && p.ground ? 0.75 : 0);
       if (!p.ground) { b.armL.rotation.z = -0.5; b.armR.rotation.z = 0.5; } else b.armL.rotation.z = b.armR.rotation.z = 0;
-      if (p.atkT < 0.22) { const a = p.side > 0 ? b.armR : b.armL; a.rotation.x = 2.4 - (p.atkT / 0.22) * 2; a.low.rotation.x = 0.1; b.b.rotation.y = p.side * (0.45 - (p.atkT / 0.22) * 0.9); }
+      if (this.hunt) this.hunt.pose(b);
+      else if (p.atkT < 0.22) { const a = p.side > 0 ? b.armR : b.armL; a.rotation.x = 2.4 - (p.atkT / 0.22) * 2; a.low.rotation.x = 0.1; b.b.rotation.y = p.side * (0.45 - (p.atkT / 0.22) * 0.9); }
       if (p.carry) { b.armL.rotation.x = b.armR.rotation.x = 1.3; b.armL.low.rotation.x = b.armR.low.rotation.x = 0.3; }
       b.head.rotation.x = p.feedT > 0 ? -0.35 + Math.sin(this.time * 9) * 0.08 : 0;
       b.cape.low.rotation.x = b.cape.rotation.x * 0.55 + (p.moving ? Math.sin(this.time * 11 - 1) * 0.12 : Math.sin(this.time * 1.7) * 0.04);
@@ -455,21 +472,21 @@ export class Game {
     if (this.slash.visible) { const k = p.atkT / 0.24; this.slash.material.uniforms.k.value = k; this.slash.scale.setScalar(0.95 + k * 0.2); if (k >= 1) this.slash.visible = false; }
   }
   hud() {
-    const p = this.p, w = this.world.coffin, c = v3(w.x, 1.6, w.z), d = Math.hypot(w.x - p.pos.x, w.z - p.pos.z), v = c.clone().applyMatrix4(this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert()), q = c.project(this.cam);
+    const p = this.p, w = this.hunt ? this.hunt.trace || { x: p.pos.x, z: p.pos.z } : this.world.coffin, c = v3(w.x, 1.6, w.z), d = Math.hypot(w.x - p.pos.x, w.z - p.pos.z), v = c.clone().applyMatrix4(this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert()), q = c.project(this.cam);
     let x = q.x, y = q.y; if (v.z > 0) { x = x > 0 ? -1 : 1; y = 0; }
-    this.ui.hud({ hp: clamp(p.hp / P.hp, 0, 1), blood: p.blood / P.blood, k: clamp(this.t / this.st.night, 0, 1), left: this.st.night - this.t, fed: this.fed, goal: FEED.goal, open: this.open, fly: p.fly, carry: !!p.carry, target: !!this.target, lit: this.inLight(p.pos), feed: p.feedT / FEED.time, dash: p.dashCd <= 0,
-      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 });
+    const S = { hp: clamp(p.hp / P.hp, 0, 1), blood: p.blood / P.blood, k: clamp(this.t / this.st.night, 0, 1), left: this.st.night - this.t, fed: this.fed, goal: FEED.goal, open: this.open, fly: p.fly, carry: !!p.carry, target: !!this.target, lit: this.inLight(p.pos), feed: p.feedT / FEED.time, dash: p.dashCd <= 0,
+      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 }; this.ui.hud(this.hunt ? this.hunt.hud(S) : S);
   }
   finish(win, why) {
     if (this.mode !== 'play') return; this.mode = 'over'; this.won = win; this.overT = 0; const p = this.p; if (p.carry) this.drop();
-    p.fly = false; p.bat.g.visible = false; p.body.g.visible = false;
+    p.fly = false; p.bat.g.visible = false; p.body.g.visible = !!(this.hunt && win);
     if (win) sfx.win(); else { sfx.lose(); buzz(250); this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#3a3344', 50, 5, 0.22); this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#c3183a', 20, 5); }
     const left = Math.max(0, this.st.night - this.t), extra = Math.max(0, this.fed - FEED.goal);
-    this.result = { win, why, left, fed: this.fed, extra, kills: this.kills, hp: Math.max(0, Math.round(p.hp)), score: win ? Math.round(1000 + left * 10 + extra * 500 + this.kills * 300 + p.hp * 5) : 0, last: this.si === STAGES.length - 1 };
+    this.result = { win, why, left, fed: this.fed, extra, kills: this.kills, hp: Math.max(0, Math.round(p.hp)), score: win ? Math.round(1000 + left * 10 + extra * 500 + this.kills * 300 + p.hp * 5) : 0, last: this.si === STAGES.length - 1, ...(this.hunt ? { hunt: true, ...this.hunt.result(win) } : {}) };
   }
   outro(dt) {
     this.overT += dt;
-    if (this.won) { this.lidT = Math.max(0, this.lidT - dt * 1.2); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3; }
+    if (this.won && !this.hunt) { this.lidT = Math.max(0, this.lidT - dt * 1.2); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3; }
     if (this.overT > 1.5 && this.result) { const r = this.result; this.result = null; this.ui.end(r); }
   }
 }

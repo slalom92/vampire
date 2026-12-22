@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0a16">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <title>동트기 전</title>
-<meta name="claude:search" content="동트기 전. 블록 스타일 밤 마을을 배경으로 한 3D 뱀파이어 액션 게임. 박쥐로 변신해 날고, 시민 세 명을 흡혈한 뒤 해가 뜨기 전에 관으로 돌아갑니다. 폰을 기울이는 자이로 조작과 터치, 키보드를 지원합니다. Voxel vampire stealth action game.">
+<meta name="claude:search" content="동트기 전. 블록 스타일 밤 마을을 배경으로 한 3D 뱀파이어 액션 게임. 뱀파이어가 되어 박쥐로 날고 흡혈한 뒤 관으로 돌아가거나, 사냥꾼이 되어 동료와 함께 뱀파이어를 사냥합니다. 폰을 기울이는 자이로 조작과 터치, 키보드를 지원합니다. Voxel vampire stealth action game.">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -18,12 +18,17 @@
   <div id="fx-hurt"></div><div id="fx-cross"></div><div id="fx-sun"></div>
   <div id="bars">
     <div class="bar hp"><span>체력</span><b><i id="hp"></i></b></div>
-    <div class="bar bl"><span>혈액</span><b><i id="bl"></i></b></div>
+    <div class="bar bl"><span id="blN">혈액</span><b><i id="bl"></i></b></div>
     <div id="vict"></div>
+    <div id="lit" hidden></div>
+    <div id="lv" hidden><span></span><b><i></i></b></div>
+    <div id="mates"></div>
   </div>
   <div id="night"><div id="track"><i id="orb"></i></div><div id="obj"></div></div>
+  <button id="b-zout" class="zm" aria-label="축소">−</button><button id="b-zin" class="zm" aria-label="확대">+</button>
   <button id="pauseB" aria-label="일시정지">II</button>
   <div id="mark"><em></em><span></span></div>
+  <div id="aim" hidden></div>
   <div id="toast" role="status"></div>
   <div id="feedbar"><i></i></div>
   <div id="btns">
@@ -32,18 +37,23 @@
     <button id="b-jump">점프</button>
     <button id="b-bat"><s></s><span>박쥐</span></button>
     <button id="b-feed">납치</button>
+    <button id="b-cross" hidden>십자가</button>
   </div>
 </div>
 
 <div id="title" class="screen">
   <div class="in">
     <h1>동트기 전</h1>
-    <p class="lead">세 명의 피를 마시고, 해가 뜨기 전에 관으로 돌아가세요.</p>
+    <p class="lead" id="lead"></p>
     <div class="pick">
-      <button id="play"><strong>뱀파이어</strong><span>밤을 시작하기</span></button>
-      <button disabled><strong>사냥꾼</strong><span>다음 단계에서 추가</span></button>
+      <button data-side="vampire"><strong>뱀파이어</strong><span>흡혈하고 관으로 돌아가기</span></button>
+      <button data-side="hunter"><strong>사냥꾼</strong><span>동료를 모아 어둠을 사냥하기</span></button>
     </div>
-    <div class="stages" id="stages"></div>
+    <div id="hero" hidden>
+      <div class="job"><button data-w="stake"><strong>쇠말뚝</strong><span>근접 · 받아치고 처형</span></button><button data-w="gun"><strong>은탄환총</strong><span>원거리 · 6발 후 재장전</span></button></div>
+      <p id="roster"></p>
+    </div>
+    <div class="go"><div class="stages" id="stages"></div><button id="play" class="main">밤을 시작하기</button></div>
     <div class="howto" id="howto"></div>
     <p id="gyroNote" hidden>지금 화면에서는 자이로를 쓸 수 없습니다. 이 링크를 Chrome이나 Safari에서 열면 켜집니다.</p>
     <div class="opts" data-opts></div>
@@ -52,6 +62,11 @@
 </div>
 
 <div id="build" hidden>마을에 밤을 드리우는 중…</div>
+
+<div id="levelup" class="screen" hidden><div class="in">
+  <h2 id="luT"></h2><p class="lead">함께할 동료를 고르세요. 쓰러진 동료는 다시 돌아오지 않습니다.</p>
+  <div class="cards" id="cards"></div>
+</div></div>
 
 <div id="pause" class="screen" hidden><div class="in small">
   <h2>잠시 멈춤</h2>

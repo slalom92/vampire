@@ -245,12 +245,12 @@ const WHITE = new THREE.Color('#cfcbe0');
 
 export function plantMaterial(map) {
   return new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, uniforms: { map: { value: map }, sky: { value: new THREE.Color() }, moonC: { value: new THREE.Color() }, sunC: { value: new THREE.Color() }, fogC: { value: new THREE.Color() }, time: { value: 0 }, who: { value: new THREE.Vector3() } },
-    vertexShader: `attribute vec4 ia; attribute vec3 ib; uniform float time; uniform vec3 who; varying vec2 vU; varying vec3 vB; varying float vD,vH;
+    side: THREE.DoubleSide, uniforms: { map: { value: map }, sky: { value: new THREE.Color() }, moonC: { value: new THREE.Color() }, sunC: { value: new THREE.Color() }, fogC: { value: new THREE.Color() }, time: { value: 0 }, who: { value: new THREE.Vector3() }, lan: { value: null } },
+    vertexShader: `attribute vec4 ia; attribute vec3 ib; uniform float time; uniform vec3 who; uniform vec4 lan[3]; varying vec2 vU; varying vec3 vB; varying float vD,vH;
       void main(){ float c=cos(ia.z),s=sin(ia.z),h=ia.w; vec3 p=vec3(position.x*c-position.z*s,position.y,position.x*s+position.z*c)*h; p.xz+=ia.xy;
         float w=position.y*position.y; p.x+=w*h*.16*sin(time*1.6+ia.x*.6+ia.y*.4); p.z+=w*h*.1*cos(time*1.3+ia.x*.4);
         vec2 a=p.xz-who.xz; float d=length(a); p.xz+=normalize(a+.001)*w*max(0.,1.-d/1.1)*.45*step(who.y,1.2); // 지나가면 풀이 눕는다
-        vB=ib; vU=vec2((uv.x+ib.z)/4.,uv.y); vH=position.y; vec4 q=viewMatrix*vec4(p,1.); vD=length(q.xyz); gl_Position=projectionMatrix*q; if(vD>46.) gl_Position=vec4(2.,2.,2.,0.); }`,
+        vB=ib; for(int i=0;i<3;i++){ float k=max(0.,1.-distance(lan[i].xyz,p)/8.5); vB.x+=k*k*lan[i].w*1.3; } vU=vec2((uv.x+ib.z)/4.,uv.y); vH=position.y; vec4 q=viewMatrix*vec4(p,1.); vD=length(q.xyz); gl_Position=projectionMatrix*q; if(vD>46.) gl_Position=vec4(2.,2.,2.,0.); }`,
     fragmentShader: `uniform sampler2D map; uniform vec3 sky,moonC,sunC,fogC; varying vec2 vU; varying vec3 vB; varying float vD,vH;
       void main(){ vec4 t=texture2D(map,vU); if(t.a<.5) discard; vec3 L=sky*(.35+.65*vH)+(moonC*.8+sunC*.6)*vB.y+vec3(1.3,.68,.27)*vB.x*1.1;
         float f=1.-exp(-.0125*.0125*vD*vD*1.9); gl_FragColor=vec4(mix(t.rgb*L,fogC,f),1.);
