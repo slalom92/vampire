@@ -76,10 +76,10 @@ export class Hunt {
   stab() {
     const g = this.g, p = g.p; if (g.vs) g.vs.atk++; const S = HUNT.stake; p.atkCd = S.cooldown; p.atkT = 0; p.side *= -1; sfx.slash();
     const list = this.foes.filter((n) => n.pos.distanceTo(p.pos) < 5 && n.state !== 'bat').sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
-    p.yaw = list[0] ? yawOf(list[0].pos.x - p.pos.x, list[0].pos.z - p.pos.z) : p.moving ? p.yaw : g.camYaw;
+    p.yaw = list[0] ? yawOf(list[0].pos.x - p.pos.x, list[0].pos.z - p.pos.z) : p.moving ? p.yaw : g.camYaw; g.vs?.lunge(list[0]);
     g.slash.visible = true; g.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); g.slash.rotation.set(-Math.PI / 2 + 0.22, p.yaw, 0.3 * p.side); g.slash.material.uniforms.side.value = p.side; g.slash.material.uniforms.k.value = 0;
     let hit = 0; for (const n of list) {
-      const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z; if (Math.hypot(dx, dz) > S.range || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 0.95 || hit++ > 1) continue;
+      const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z; if (Math.hypot(dx, dz) > S.range + (n.remote ? VS.reach : 0) || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 0.95 || hit++ > 1) continue;
       if (g.mini) { this.duel(n, ['walk', 'prey', 'stun', 'stagger', 'fear'].includes(n.state)); return; }
       if (n.state === 'windup' && n.timer > n.cfg.windup * 0.3) { // 받아치기
         n.state = 'stagger'; n.timer = 0; p.inv = Math.max(p.inv, 0.35); sfx.alert(); g.tip('parry', '받아치기 성공! 비틀거리는 적을 찌르면 3배 피해로 처형합니다.', 4); g.fx.burst(n.pos.x, n.pos.y + 1.4, n.pos.z, '#fff0b0', 10, 5, 0.1, 3); this.hurtFoe(n, S.damage * 0.5 * this.power(), p.pos, 4);

@@ -3,7 +3,7 @@ import { PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN, DUEL, USE_MINIGAME, V
 import { buildWorld, animateWorld, plantMaterial, flyMaterial, snowMaterial } from './world.js';
 import { blockMaterial, MOON_DIR, SUN_DIR } from './blocks.js';
 import { blockTextures, glowTexture, mistTexture, moonTexture, plantTexture } from './textures.js';
-import { makeVampire, makeHunter, makePriest, makeCitizen, makeBat, makeCoffin, makeSlash, swing, Particles, actorMat, rim } from './actors.js';
+import { makeVampire, makeHunter, makePriest, makeCitizen, makeBat, makeCoffin, makeSlash, swing, Particles, actorMat, rim, soften } from './actors.js';
 import { Post, QUALITY, makeClouds, makeHills } from './gfx.js';
 import { rng } from './util.js';
 import { stageInfo } from './stages.js';
@@ -96,7 +96,7 @@ export class Game {
     this.level = new THREE.Group(); this.scene.add(this.level);
     this.coffin = makeCoffin(); this.coffin.g.position.copy(w.coffin); this.level.add(this.coffin.g);
     const body = makeVampire(), bat = makeBat(); this.level.add(body.g, bat.g); bat.g.visible = false;
-    this.p = { pos: w.spawn.clone(), vel: v3(0, 0, 0), yaw: Math.PI, pitch: 0, roll: 0, r: 0.4, h: 1.75, hp: P.hp, blood: P.startBlood, ground: true, body, bat, fly: false, carry: null, feedT: 0, dashT: 0, dashCd: 0, atkCd: 0, atkT: 9, side: 1, inv: 0, walkT: 0, fall: 0 };
+    this.p = { pos: w.spawn.clone(), vel: v3(0, 0, 0), yaw: Math.PI, pitch: 0, roll: 0, r: 0.4, h: 1.75, hp: P.hp, blood: P.startBlood, ground: true, body, bat, fly: false, carry: null, feedT: 0, dashT: 0, dashCd: 0, atkCd: 0, atkT: 9, side: 1, inv: 0, walkT: 0, fall: 0, mx: 0, mz: 0 };
     this.camYaw = Math.PI; this.camPitch = -0.17; this.camD = 6; this.shake = 0; this.stop = 0;
     this.t = 0; this.fed = 0; this.open = false; this.lidT = 0; this.crossI = 0; this.hurtI = 0; this.sunI = 0; this.beat = 0; this.warned = false; this.kills = 0; this.tips = new Set();
     this.npcs = [];
@@ -183,7 +183,7 @@ export class Game {
     this.input.zoomTick(dt); this.camYaw += lx; this.camPitch = clamp(this.camPitch + ly, -1.15, 0.75);
     if (this.hunt) { this.hunt.update(dt); if (this.mode !== 'play') return; this.walk(dt); }
     else { if (this.input.take('bat')) this.toggleBat(); if (p.fly) this.fly(dt, lx); else this.walk(dt); this.feed(dt); }
-    for (const n of this.npcs) this.npc(n, dt);
+    for (const n of this.npcs) { this.npc(n, dt); if (!n.moving && n.sp) n.sp *= Math.exp(-9 * dt); if (!n.dead && n.state !== 'held' && n.m.g.visible) soften(n.m, dt, n.state === 'windup' || n.atkT < 0.24 ? 34 : 20); }
     this.npcs = this.npcs.filter((n) => !n.gone);
     this.placeCamera(dt); this.pose(dt); this.dangers(dt); this.coffinCheck(dt); this.hud();
     if (this.hunt?.won && !this.hunt.pending) this.finish(true);
@@ -238,12 +238,13 @@ export class Game {
     if (this.hunt) { if ((hit || (this.hunt.gun && this.input.held.has('attack') && !stuck)) && p.atkCd <= 0) this.hunt.attack(); }
     else if (hit && p.atkCd <= 0 && !p.carry && !feeding) this.claw();
     let vx = 0, vz = 0;
-    if (p.dashT > 0) { p.dashT -= dt; vx = p.dx * P.dashSpeed; vz = p.dz * P.dashSpeed; p.vel.y = 0; }
+    if (p.dashT > 0) { p.dashT -= dt; vx = p.dx * P.dashSpeed; vz = p.dz * P.dashSpeed; p.vel.y = 0; p.mx = vx * 0.3; p.mz = vz * 0.3; }
     else if (!feeding) {
-      const sp = P.walk * (p.carry ? P.carryMul : 1) * (p.atkT < 0.2 ? 0.45 : 1); vx = wx * sp; vz = wz * sp;
+      const sp = P.walk * (p.carry ? P.carryMul : 1) * (p.atkT < 0.2 ? (this.vs ? 0.65 : 0.45) : 1) * (this.vs?.haste > performance.now() ? 1.3 : 1), ac = 1 - Math.exp(-(p.ground ? (m > 0.1 ? 17 : 24) : 11) * dt);
+      p.mx += (wx * sp - p.mx) * ac; p.mz += (wz * sp - p.mz) * ac; if (m < 0.1 && Math.hypot(p.mx, p.mz) < 0.15) p.mx = p.mz = 0; vx = p.mx; vz = p.mz; // 가속과 감속
       if (m > 0.1 && p.atkT > 0.25) p.yaw = turnTo(p.yaw, yawOf(wx, wz), 13 * dt);
       p.vel.y -= P.gravity * dt;
-    }
+    } else p.mx = p.mz = 0;
     p.walkT += Math.hypot(vx, vz) * dt * 1.7; p.moving = Math.hypot(vx, vz) > 0.5;
     p.landed = false; const vy = p.vel.y; this.slide(p, vx * dt, p.vel.y * dt, vz * dt);
     p.ground = p.landed; if (p.landed) { if (vy < -14) { this.shake = 0.3; this.fx.burst(p.pos.x, p.pos.y, p.pos.z, '#7d7890', 10, 3); } p.vel.y = Math.max(p.vel.y, -1); if (p.vel.y < 0) p.vel.y = -1; }
@@ -251,11 +252,11 @@ export class Game {
   claw() {
     const p = this.p; if (this.vs) this.vs.atk++; p.atkCd = P.clawCooldown; p.atkT = 0; p.side *= -1; sfx.slash();
     const foes = this.npcs.filter((n) => n.kind !== 'citizen' && n.kind !== 'ally' && !n.dead && !n.out && n.pos.distanceTo(p.pos) < 5).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
-    p.yaw = foes[0] ? yawOf(foes[0].pos.x - p.pos.x, foes[0].pos.z - p.pos.z) : p.moving ? p.yaw : this.camYaw; // 가까운 적 자동 조준
+    p.yaw = foes[0] ? yawOf(foes[0].pos.x - p.pos.x, foes[0].pos.z - p.pos.z) : p.moving ? p.yaw : this.camYaw; this.vs?.lunge(foes[0]); // 가까운 적 자동 조준
     this.slash.visible = true; this.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); this.slash.rotation.set(-Math.PI / 2 + 0.22, p.yaw, 0.35 * p.side); this.slash.material.uniforms.side.value = p.side; this.slash.material.uniforms.k.value = 0;
     for (const n of foes) {
       const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z, d = Math.hypot(dx, dz);
-      if (d > P.clawRange || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 1.1) continue;
+      if (d > P.clawRange + (n.remote ? VS.reach : 0) || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 1.1) continue;
       if (n.remote) { p.blood = Math.min(P.blood, p.blood + P.clawBlood); this.vs.hit(n, VS.claw); continue; }
       if (this.mini && n.kind === 'hunter') { this.duel(n, n.state === 'walk'); return; }
       n.hp -= P.clawDamage; n.hitT = 0.18; n.kx = (dx / (d || 1)) * 7; n.kz = (dz / (d || 1)) * 7; p.blood = Math.min(P.blood, p.blood + P.clawBlood);
@@ -315,6 +316,7 @@ export class Game {
   go(n, x, z, sp, dt) {
     const dx = x - n.pos.x, dz = z - n.pos.z, d = Math.hypot(dx, dz);
     if (d < 0.6) return true;
+    sp = n.sp = (n.sp || 0) + (sp - (n.sp || 0)) * (1 - Math.exp(-9 * dt)); // 서서히 빨라진다
     n.yaw = turnTo(n.yaw, yawOf(dx, dz), 7 * dt);
     let mx = dx / d, mz = dz / d; n.free = false;
     if (n.stuck > 0) { n.stuck -= dt; const s = n.sSide || 1; [mx, mz] = [mx * 0.2 - mz * s, mz * 0.2 + mx * s]; }
@@ -378,9 +380,15 @@ export class Game {
     const lift = n.kind === 'citizen' && n.state === 'flee';
     if (n.kind === 'priest') { const s = n.moving ? Math.sin(n.t) * 0.4 : 0; m.legL.rotation.x = s; m.legR.rotation.x = -s; m.b.position.y = Math.abs(s) * 0.05; }
     else { swing(m, n.t, n.moving ? (lift ? 0.9 : 0.55) : 0); if (lift) m.armL.rotation.x = m.armR.rotation.x = 2.7; if (n.arm !== undefined) { m.armR.rotation.x = n.arm; m.armR.low.rotation.x = 0.1; if (n.kind === 'vampire' || n.kind === 'thrall') m.armL.rotation.x = n.arm * 0.7; } }
-    if (n.bar) { n.bar.visible = n.hp < n.max; n.bar.scale.set((1.1 * n.hp) / n.max, 0.11, 1); }
+    if (n.bar) { n.bar.visible = n.hp < n.max; this.gauge(n); }
     m.g.position.copy(n.pos); m.g.rotation.y = n.yaw;
     const red = n.hitT > 0 ? 1.12 : n.state === 'windup' ? 1 + Math.sin(this.time * 40) * 0.05 : 1; m.g.scale.setScalar(red);
+  }
+  // 머리 위 체력: 왼쪽부터 차 있고, 줄어든 만큼 어두운 바탕이 보인다
+  gauge(n, k = 1) {
+    const w = 1.1 * k, f = clamp(n.hp / n.max, 0, 1), b = n.bar;
+    if (!n.back) { n.back = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x0b0a16, fog: false, depthWrite: false, transparent: true, opacity: 0.85 })); n.back.position.copy(b.position); n.back.renderOrder = 1; b.renderOrder = 2; b.parent.add(n.back); }
+    n.back.visible = b.visible; n.back.scale.set(w + 0.07 * k, 0.18 * k, 1); b.scale.set(Math.max(0.001, w * f), 0.11 * k, 1); b.center.set(0.5 / Math.max(0.001, f), 0.5);
   }
   hunter(n, d, dt) {
     const p = this.p, near = Math.abs(p.pos.y - n.pos.y) < 1.6; n.arm = undefined; n.mark.visible = n.state !== 'walk'; n.mark.material.color.set(n.state === 'windup' ? 0xff2038 : 0xffd23f);
@@ -498,7 +506,7 @@ export class Game {
       t.g.position.copy(p.pos); t.g.position.y += 0.45; t.g.rotation.set(p.pitch * 0.8, p.yaw, -p.roll * 0.75, 'YXZ');
       const w = Math.sin(this.time * (p.pitch > 0.1 ? 24 : 17)) * (p.pitch < -0.35 ? 0.2 : 0.75); t.l.a.rotation.z = -w; t.r.a.rotation.z = w; t.l.b.rotation.z = -w * 0.7; t.r.b.rotation.z = w * 0.7;
     } else {
-      b.g.position.copy(p.pos); b.g.rotation.y = p.yaw; swing(b, p.walkT, p.moving && p.ground ? 0.75 : 0);
+      const vy = p.vyaw ?? p.yaw; p.vyaw = vy + ang(p.yaw - vy) * (1 - Math.exp(-26 * dt)); b.g.position.copy(p.pos); b.g.rotation.y = p.vyaw; swing(b, p.walkT, p.moving && p.ground ? 0.75 : 0);
       if (!p.ground) { b.armL.rotation.z = -0.5; b.armR.rotation.z = 0.5; } else b.armL.rotation.z = b.armR.rotation.z = 0;
       if (this.hunt) this.hunt.pose(b);
       else if (p.atkT < 0.22) { const a = p.side > 0 ? b.armR : b.armL; a.rotation.x = 2.4 - (p.atkT / 0.22) * 2; a.low.rotation.x = 0.1; b.b.rotation.y = p.side * (0.45 - (p.atkT / 0.22) * 0.9); }
@@ -506,6 +514,7 @@ export class Game {
       b.head.rotation.x = p.feedT > 0 ? -0.35 + Math.sin(this.time * 9) * 0.08 : 0;
       b.cape.low.rotation.x = b.cape.rotation.x * 0.55 + (p.moving ? Math.sin(this.time * 11 - 1) * 0.12 : Math.sin(this.time * 1.7) * 0.04);
       b.b.rotation.x = p.dashT > 0 ? -0.35 : p.moving && p.ground ? -0.09 : 0; if (!p.ground) { b.legL.rotation.x = 0.5; b.legL.low.rotation.x = -0.9; b.legR.rotation.x = -0.15; b.legR.low.rotation.x = -0.5; } b.cape.rotation.x = lerp(b.cape.rotation.x, p.dashT > 0 ? 1.2 : !p.ground ? 1 : p.moving ? 0.5 + Math.sin(this.time * 9) * 0.07 : 0.07, 1 - Math.exp(-9 * dt));
+      soften(b, dt, p.atkT < 0.24 || p.dashT > 0 ? 36 : 22);
       b.g.visible = b.g.visible && !(p.inv > 0 && p.dashT <= 0 && Math.sin(this.time * 45) > 0.3);
     }
     if (this.slash.visible) { const k = p.atkT / 0.24; this.slash.material.uniforms.k.value = k; this.slash.scale.setScalar(0.95 + k * 0.2); if (k >= 1) this.slash.visible = false; }
@@ -513,8 +522,8 @@ export class Game {
   hud() {
     const p = this.p, w = this.hunt ? this.hunt.trace || { x: p.pos.x, z: p.pos.z } : this.world.coffin, c = v3(w.x, (w.y ?? this.world.h(w.x, w.z) ?? 0) + 1.6, w.z), d = Math.hypot(w.x - p.pos.x, w.z - p.pos.z), v = c.clone().applyMatrix4(this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert()), q = c.project(this.cam);
     let x = q.x, y = q.y; if (v.z > 0) { x = x > 0 ? -1 : 1; y = 0; }
-    const S = { hp: clamp(p.hp / P.hp, 0, 1), blood: p.blood / P.blood, k: clamp(this.t / this.st.night, 0, 1), left: this.st.night - this.t, fed: this.fed, goal: this.st.goal, open: this.open, fly: p.fly, carry: !!p.carry, target: !!this.target, lit: this.inLight(p.pos), feed: p.feedT / FEED.time, dash: p.dashCd <= 0,
-      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 }; if (this.vs) { const m = Math.max(0, Math.ceil(S.left)); S.text = this.vs.text(S.left, `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`); S.ping = this.vs.net.ping; } this.ui.hud(this.hunt ? this.hunt.hud(S) : S);
+    const S = { hpN: Math.max(0, Math.ceil(p.hp)), hp: clamp(p.hp / P.hp, 0, 1), blood: p.blood / P.blood, k: clamp(this.t / this.st.night, 0, 1), left: this.st.night - this.t, fed: this.fed, goal: this.st.goal, open: this.open, fly: p.fly, carry: !!p.carry, target: !!this.target, lit: this.inLight(p.pos), feed: p.feedT / FEED.time, dash: p.dashCd <= 0,
+      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 }; if (this.vs) { const m = Math.max(0, Math.ceil(S.left)); S.text = this.vs.text(S.left, `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`); S.ping = this.vs.net.ping; const r = this.vs.rival; S.foe = r && { name: this.vs.side === 'hunter' ? '상대 뱀파이어' : '상대 사냥꾼', n: Math.max(0, Math.ceil(r.out ? 0 : r.hp)), k: r.out ? 0 : clamp(r.hp / r.max, 0, 1), hit: r.hitT > 0 }; } this.ui.hud(this.hunt ? this.hunt.hud(S) : S);
   }
   finish(win, why) {
     if (this.mode !== 'play') return; if (this.vs) this.vs.over(win, why); this.mode = 'over'; this.won = win; this.overT = 0; const p = this.p; if (p.carry) this.drop();

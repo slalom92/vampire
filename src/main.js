@@ -19,6 +19,8 @@ let toastT;
 const ui = {
   toast(t, s, bad) { const e = $('#toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => (e.className = bad ? 'bad' : ''), s * 1000); },
   hud(s) {
+    set($('#hpN'), 'text', String(s.hpN)); $('#hud').classList.toggle('vs', !!s.foe); $('#foe').hidden = !s.foe;
+    if (s.foe) { const f = $('#foe'); set(f.children[0], 'text', s.foe.name); set(f.querySelector('i'), 'transform', `scaleX(${s.foe.k.toFixed(3)})`); set(f.querySelector('em'), 'text', String(s.foe.n)); f.classList.toggle('hit', s.foe.hit); }
     set($('#hp'), 'transform', `scaleX(${s.hp.toFixed(3)})`); set($('#bl'), 'transform', `scaleX(${s.blood.toFixed(3)})`);
     let h = ''; for (let i = 0; i < Math.max(s.goal, s.fed); i++) h += `<i class="${i < s.fed ? 'on' : ''} ${i >= s.goal ? 'x' : ''}"></i>`; set($('#vict'), 'html', h);
     set($('#orb'), 'left', (s.k * 100).toFixed(1) + '%'); set($('#orb'), 'background', s.k > 0.9 ? '#ffd58a' : '#e9ecff');
@@ -135,4 +137,7 @@ function loop(now) {
   game.frame(dt); if (!window.__hold) requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+// 온라인 대전 중 화면이 가려지면 그리기만 쉬고 게임은 계속 진행한다
+let hid = performance.now();
+setInterval(() => { const now = performance.now(), s = Math.min(1.2, (now - hid) / 1000); hid = now; if (!document.hidden || !online || window.__hold) return; for (let t = s; t > 0; t -= 0.05) if (game.mode === 'play') game.update(Math.min(0.05, t)); last = now; }, 100);
 if (import.meta.env.DEV || location.hash === '#test') Object.assign(window, { __game: game, __input: input, __cur: _cur, __opt: opt, __begin: (i, s) => { if (s) side = s; begin(i); } });

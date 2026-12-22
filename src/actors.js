@@ -97,6 +97,14 @@ export function swing(p, t, amt) {
   p.b.position.y = Math.abs(Math.cos(t)) * 0.07 * amt; p.b.rotation.y = -s * 0.1;
 }
 
+// 관절이 새 자세로 부드럽게 넘어가게 한다. rate가 클수록 빠르다.
+const AX = ['x', 'y', 'z'];
+export function soften(m, dt, rate = 22) {
+  const J = m.joints ||= [m.b, m.head, m.armL, m.armR, m.legL, m.legR, m.cape].flatMap((j) => (j ? [j, j.low] : [])).filter(Boolean), k = 1 - Math.exp(-rate * dt), S = m.soft;
+  if (!S) { m.soft = J.map((j) => AX.map((a) => j.rotation[a])); return; }
+  J.forEach((j, i) => { for (let a = 0; a < 3; a++) { S[i][a] += (j.rotation[AX[a]] - S[i][a]) * k; j.rotation[AX[a]] = S[i][a]; } });
+}
+
 export function makeSlash() {
   const m = new THREE.Mesh(new THREE.RingGeometry(0.9, 2.5, 26, 1, 0.35, 2.4), new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { k: { value: 0 }, side: { value: 1 } },
     vertexShader: 'varying vec2 q; void main(){ q=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
