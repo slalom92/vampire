@@ -55,42 +55,7 @@ class Mash {
   tick(dt) { this.t += dt; const need = (this.goal * this.t) / this.total, k = Math.max(0.06, Math.min(0.94, 0.5 + (this.score - need) / (this.goal * 0.55))); this.k += (k - this.k) * Math.min(1, dt * 9); this.bar.style.transform = `scaleX(${this.k})`; }
 }
 
-/* ---------- 3. 블록 ---------- */
-// 3칸, 4칸 조각을 섞고 8×14칸 관을 채우는 독자 규칙
-const SHAPES = [['111'], ['11', '10'], ['11', '11'], ['111', '010'], ['110', '011'], ['011', '110'], ['1111'], ['101', '111']], SC = ['#c9546a', '#d98a4a', '#cdb04e', '#6fae7a', '#5b9fc0', '#7a7fd0', '#b06fc0', '#9aa2b8'];
-class Block {
-  constructor(root, o) {
-    const M = MINI.block; this.W = 8; this.H = 14; this.r = o.rand; this.goal = Math.round((M.goal[o.level] * o.factor) / 10) * 10; this.time = M.time[o.level]; this.fall = M.fall[o.level]; this.score = 0; this.acc = 0; this.rep = {}; this.msg = ''; this.msgT = 0;
-    this.b = Array.from({ length: this.H }, () => Array(this.W).fill(-1)); const hole = Math.floor(this.r() * this.W); for (let y = 0; y < 3; y++) for (let x = 0; x < this.W; x++) if (x !== hole && x !== (hole + 1) % this.W) this.b[this.H - 1 - y][x] = 7;
-    this.bag = []; this.nx = this.draw1(); const row = el('div', 'blk', root), A = el('div', 'side', row); [this.c, this.g] = canvas(row, 'g-block', 224, 308); const B = el('div', 'side', row);
-    const btn = (p, t, n, k) => { const b = el('button', '', p, t); b.setAttribute('aria-label', n); press(b, () => { this.act(k); if (k !== 'rot' && k !== 'drop') this.rep[k] = 0.24; }, () => delete this.rep[k]); }; btn(A, '◀', '왼쪽', 'l'); btn(A, '▼', '내리기', 'd'); btn(B, '▶', '오른쪽', 'r'); btn(B, '⟳', '돌리기', 'rot'); btn(B, '⤓', '떨어뜨리기', 'drop'); this.nc = null; const nb = el('div', 'next', null, '다음'); A.prepend(nb); [this.nc, this.ng] = canvas(nb, '', 56, 40); this.spawn();
-  }
-  draw1() { if (!this.bag.length) { this.bag = [0, 1, 2, 3, 4, 5, 6, 0, 1, 7]; for (let i = this.bag.length - 1; i > 0; i--) { const j = Math.floor(this.r() * (i + 1)); [this.bag[i], this.bag[j]] = [this.bag[j], this.bag[i]]; } } const k = this.bag.pop(); return { k, m: SHAPES[k].map((s) => [...s].map(Number)) }; }
-  spawn() { this.p = this.nx; this.nx = this.draw1(); this.p.x = Math.floor((this.W - this.p.m[0].length) / 2); this.p.y = 0; if (this.bad(this.p.m, this.p.x, 0)) { for (const r of this.b) r.fill(-1); this.score = Math.max(0, this.score - 100); this.say('가득 참 −100'); sfx.hurt(); } const g = this.ng; g.clearRect(0, 0, 56, 40); this.nx.m.forEach((r, y) => r.forEach((v, x) => { if (v) this.cell(g, 4 + x * 12, 6 + y * 12, 12, SC[this.nx.k]); })); }
-  bad(m, x, y) { return m.some((r, j) => r.some((v, i) => v && (x + i < 0 || x + i >= this.W || y + j >= this.H || (y + j >= 0 && this.b[y + j][x + i] >= 0)))); }
-  say(t) { this.msg = t; this.msgT = 0.9; }
-  act(k) {
-    const p = this.p; if (k === 'l' && !this.bad(p.m, p.x - 1, p.y)) p.x--; if (k === 'r' && !this.bad(p.m, p.x + 1, p.y)) p.x++; if (k === 'd') this.down();
-    if (k === 'rot') { const m = p.m[0].map((_, i) => p.m.map((r) => r[i]).reverse()); for (const d of [0, -1, 1, -2, 2]) if (!this.bad(m, p.x + d, p.y)) { p.m = m; p.x += d; tone(300, 340, 0.05, 'triangle', 0.06); break; } }
-    if (k === 'drop') { while (!this.bad(p.m, p.x, p.y + 1)) p.y++; this.lock(); }
-  }
-  down() { const p = this.p; if (this.bad(p.m, p.x, p.y + 1)) this.lock(); else p.y++; this.acc = 0; }
-  lock() {
-    const p = this.p; p.m.forEach((r, j) => r.forEach((v, i) => { if (v && p.y + j >= 0) this.b[p.y + j][p.x + i] = p.k; })); const keep = this.b.filter((r) => r.some((v) => v < 0)), n = this.H - keep.length; while (keep.length < this.H) keep.unshift(Array(this.W).fill(-1)); this.b = keep; tone(120, 70, 0.08, 'square', 0.08); buzz(8);
-    if (n) { const v = [0, 100, 250, 450, 700][n]; this.score += v; this.say(`${n}줄 +${v}`); [0, 4, 7, 12].slice(0, n + 1).forEach((s, i) => tone(hz(62 + s), hz(62 + s), 0.3, 'triangle', 0.1, i * 0.06)); } this.spawn(); this.acc = 0;
-  }
-  key(k, down) { const m = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowDown: 'd', KeyS: 'd', ArrowUp: 'rot', KeyW: 'rot', KeyE: 'rot', Space: 'drop' }[k]; if (!m) return; if (down) { this.act(m); if (m !== 'rot' && m !== 'drop') this.rep[m] = 0.2; } else delete this.rep[m]; }
-  tick(dt) { for (const k in this.rep) if ((this.rep[k] -= dt) <= 0) { this.act(k); if (k in this.rep) this.rep[k] = 0.06; } if ((this.acc += dt) > this.fall) this.down(); this.msgT -= dt; this.draw(); }
-  cell(g, x, y, s, c) { g.fillStyle = c; g.fillRect(x, y, s - 1, s - 1); g.fillStyle = '#ffffff40'; g.fillRect(x, y, s - 1, 3); g.fillRect(x, y, 3, s - 1); g.fillStyle = '#00000040'; g.fillRect(x, y + s - 4, s - 1, 3); }
-  draw() {
-    const g = this.g, S = 22, ox = 24; g.fillStyle = '#2a1712'; g.fillRect(0, 0, 224, 308); g.fillStyle = '#0d0b1a'; g.fillRect(ox, 0, S * 8, 308); g.fillStyle = '#ffffff0a'; for (let x = 0; x < 8; x += 2) g.fillRect(ox + x * S, 0, S, 308);
-    this.b.forEach((r, y) => r.forEach((v, x) => { if (v >= 0) this.cell(g, ox + x * S, y * S, S, SC[v]); })); const p = this.p; let gy = p.y; while (!this.bad(p.m, p.x, gy + 1)) gy++;
-    p.m.forEach((r, j) => r.forEach((v, i) => { if (!v) return; g.strokeStyle = SC[p.k]; g.strokeRect(ox + (p.x + i) * S + 1.5, (gy + j) * S + 1.5, S - 4, S - 4); this.cell(g, ox + (p.x + i) * S, (p.y + j) * S, S, SC[p.k]); }));
-    if (this.msgT > 0) { g.textAlign = 'center'; g.font = '700 22px G'; g.fillStyle = INK; g.fillText(this.msg, 114, 112); g.fillStyle = '#ffe08a'; g.fillText(this.msg, 112, 110); }
-  }
-}
-
-/* ---------- 지붕 점프 ---------- */
+/* ---------- 3. 지붕 점프 ---------- */
 // 저절로 달리는 지붕 위에서 틈과 굴뚝을 넘고 영혼 불꽃을 모은다. 떨어지거나 부딪히면 점수를 잃고 다음 지붕에서 다시 달린다.
 class Jump {
   constructor(root, o) {
@@ -187,4 +152,4 @@ export class Omok {
     this.b.forEach((c, i) => c && st(i, c, 1)); if (this.ghost >= 0) { st(this.ghost, this.turn, 0.6); const x = (this.ghost % 11) * S + 15, y = Math.floor(this.ghost / 11) * S + 15; g.strokeStyle = '#e0213f'; g.lineWidth = 2; g.strokeRect(x - 14, y - 14, 28, 28); } if (this.last >= 0) { g.fillStyle = '#e0213f'; g.fillRect((this.last % 11) * S + 12, Math.floor(this.last / 11) * S + 12, 6, 6); } this.label();
   }
 }
-export const GAMES = { rhythm: Rhythm, mash: Mash, block: Block, jump: Jump, sudoku: Sudoku, omok: Omok };
+export const GAMES = { rhythm: Rhythm, mash: Mash, jump: Jump, sudoku: Sudoku, omok: Omok };

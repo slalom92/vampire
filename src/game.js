@@ -407,7 +407,7 @@ export class Game {
   }
 
   /* ---------- 미니게임 대결 (뱀파이어 쪽) ---------- */
-  get mini() { return USE_MINIGAME && opt.fight !== 'action'; }
+  get mini() { return USE_MINIGAME && opt.combat === 'mini'; }
   duel(n, first) {
     if (this.mode !== 'play' || n.dead || this.p.fly) return; if (this.p.carry) this.drop();
     const lit = this.inLight(n.pos), notes = [[lit ? '사냥꾼이 불빛 아래 있음: 목표 +25%' : '어둠이 내 편: 목표 −15%', !lit]]; let f = lit ? DUEL.dark : DUEL.lit; if (first) { f *= DUEL.first; notes.push(['기습: 목표 −15%', true]); }
