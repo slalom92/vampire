@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GYRO, ZOOM } from './config.js';
 
 const load = () => { try { return JSON.parse(localStorage.getItem('vampire-opt')) || {}; } catch { return {}; } };
-export const opt = { gyro: true, sens: 1, invert: false, sound: true, music: 0.6, combat: 'action', quality: 'auto', zoom: 1, ...load() };
+export const opt = { gyro: true, sens: 1, mouse: 1, invert: false, sound: true, music: 0.6, combat: 'action', quality: 'auto', zoom: 1, ...load() };
 export const saveOpt = () => { try { localStorage.setItem('vampire-opt', JSON.stringify(opt)); } catch { /* 저장 불가 환경 */ } };
 
 const D = Math.PI / 180;
@@ -12,7 +12,7 @@ export class Input {
     this.pressed = new Set(); this.held = new Set(); this.keys = new Set();
     this.gyroOk = false; this.up = null; this.base = { tilt: 0, roll: 0 }; this.steer = { x: 0, y: 0 };
     this.q = new THREE.Quaternion(); this.last = null;
-    this.bindTouch(stage, stick, knob); this.bindKeys();
+    this.bindTouch(stage, stick, knob); this.bindKeys(); this.bindMouse(stage);
   }
   // 값이 클수록 멀리서 본다. 저장은 손을 멈춘 뒤 한 번만.
   zoomBy(k) { opt.zoom = Math.max(ZOOM.min, Math.min(ZOOM.max, opt.zoom * k)); clearTimeout(this.zoomT); this.zoomT = setTimeout(saveOpt, 400); }
@@ -21,13 +21,41 @@ export class Input {
   }
   reset() { this.pressed.clear(); this.held.clear(); this.keys.clear(); this.move.x = this.move.y = 0; this.lookX = this.lookY = 0; }
 
+  /* ---------- PC 마우스 시점 ---------- */
+  // 커서를 화면에 고정해 FPS처럼 움직이는 대로 시선이 돈다. 고정할 수 없는 환경에서는 드래그로 돌린다.
+  bindMouse(el) {
+    this.stage = el; this.locked = false; this.clickAt = -1e9; this.freeAt = -1e9; this.lockFail = 0; this.want = false;
+    this.mouse = !!el.requestPointerLock && matchMedia('(hover:hover) and (pointer:fine)').matches;
+    addEventListener('click', () => { this.clickAt = performance.now(); }, true);
+    document.addEventListener('pointerlockchange', () => {
+      const on = document.pointerLockElement === el; if (on === this.locked) return; this.locked = on; this.held.delete('attack');
+      if (on) { this.lockFail = 0; this.releaseLook(); if (!this.want) document.exitPointerLock(); } else { this.freeAt = performance.now(); if (this.want) this.onUnlock?.(); }
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!this.locked || Math.abs(e.movementX) > 600 || Math.abs(e.movementY) > 600) return; // 일부 브라우저가 가끔 보내는 튀는 값은 버린다
+      this.lookX -= e.movementX * 0.0024 * opt.mouse; this.lookY -= e.movementY * 0.0021 * opt.mouse;
+    });
+    document.addEventListener('mousedown', (e) => { if (!this.locked || e.button) return; e.preventDefault(); this.pressed.add('attack'); this.held.add('attack'); });
+    document.addEventListener('mouseup', (e) => { if (this.locked && !e.button) this.held.delete('attack'); });
+  }
+  async lock() {
+    if (!this.mouse || this.locked || this.locking) return; this.locking = true; this.lockTry = performance.now();
+    try { await this.stage.requestPointerLock(); } catch { this.lockFail++; } this.locking = false;
+  }
+  // 매 프레임: 플레이 중이면 고정하고, 메뉴가 뜨면 푼다. 안내가 필요하면 true
+  mouseTick(want) {
+    if (!this.mouse) return false; this.want = want; if (!want) { if (this.locked) document.exitPointerLock(); return false; }
+    const now = performance.now(); if (!this.locked && now - this.clickAt < 4000 && now - (this.lockTry || -1e9) > 400) this.lock();
+    return !this.locked && this.lockFail < 12 && now - this.clickAt > 1500;
+  }
+
   bindTouch(el, stick, knob) {
     let js = null, look = null, pin = null; const R = 52;
     const show = (x, y) => { stick.style.transform = `translate(${x}px,${y}px)`; stick.classList.add('on'); };
     const release = () => { js = null; this.move.x = this.move.y = 0; stick.classList.remove('on'); knob.style.transform = ''; };
-    this.releaseStick = release;
+    this.releaseStick = release; this.releaseLook = () => { look = pin = null; };
     el.addEventListener('pointerdown', (e) => {
-      const touch = e.pointerType !== 'mouse';
+      const touch = e.pointerType !== 'mouse'; if (!touch && this.locked) return;
       if (touch && !js && e.clientX < innerWidth * 0.45) { js = { id: e.pointerId, x: e.clientX, y: e.clientY }; show(js.x, js.y); }
       else if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY };
       else if (touch && !pin) pin = { id: e.pointerId, x: e.clientX, y: e.clientY }; // 오른쪽에 두 번째 손가락 → 벌려서 확대

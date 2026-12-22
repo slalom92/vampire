@@ -72,8 +72,8 @@ function drawStages() {
 }
 const HOW = {
   vampire: touch ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전, 두 손가락으로 확대·축소'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '앞뒤로 기울여 이동, 좌우로 회전']]
-    : [['WASD', '이동 (비행 중에는 Space 상승, 1 하강)'], ['드래그 / 휠', '시점 회전 / 확대·축소'], ['E / Space', '할퀴기 / 점프'], ['1 / 2 / 3', '대시 / 박쥐 변신 / 납치, 길게 흡혈']],
-  hunter: [...(touch ? [['왼쪽 / 오른쪽 화면', '이동 / 시점'], ['자이로', '폰을 돌려 조준']] : [['WASD, 드래그', '이동, 시점'], ['E / Space / 1 / 2', '공격 / 점프 / 대시 / 등불']]), ['빛', '어둠 속에서는 공격력이 40%로 떨어짐'], [touch ? '마늘, 십자가' : '3 / 4', touch ? '바닥에 숨겨 두는 함정' : '마늘 / 십자가 숨기기']],
+    : [['WASD', '이동 (비행 중에는 Space 상승, 1 하강)'], ['마우스 / 휠', '시선 / 확대·축소'], ['클릭·E / Space', '할퀴기 / 점프'], ['1 / 2 / 3', '대시 / 박쥐 변신 / 납치, 길게 흡혈']],
+  hunter: [...(touch ? [['왼쪽 / 오른쪽 화면', '이동 / 시점'], ['자이로', '폰을 돌려 조준']] : [['WASD, 마우스', '이동, 시선'], ['클릭·E / Space / 1 / 2', '공격 / 점프 / 대시 / 등불']]), ['빛', '어둠 속에서는 공격력이 40%로 떨어짐'], [touch ? '마늘, 십자가' : '3 / 4', touch ? '바닥에 숨겨 두는 함정' : '마늘 / 십자가 숨기기']],
 };
 function drawSide() {
   document.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.side === side));
@@ -86,7 +86,7 @@ document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { sid
 document.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => { hero().weapon = b.dataset.w; saveOpt(); drawSide(); }));
 
 document.querySelectorAll('[data-opts]').forEach((box) => {
-  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 효과음</label><label>음악 <input type="range" min="0" max="1" step="0.05" data-k="music"></label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>${USE_MINIGAME ? '<label>전투 <select data-k="combat"><option value="action">실시간 액션</option><option value="mini">미니게임</option></select></label>' : ''}`;
+  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label>${input.mouse ? '<label>마우스 감도 <input type="range" min="0.3" max="3" step="0.1" data-k="mouse"></label>' : ''}<label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 효과음</label><label>음악 <input type="range" min="0" max="1" step="0.05" data-k="music"></label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>${USE_MINIGAME ? '<label>전투 <select data-k="combat"><option value="action">실시간 액션</option><option value="mini">미니게임</option></select></label>' : ''}`;
 });
 const syncOpts = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.type === 'checkbox') e.checked = opt[e.dataset.k]; else e.value = opt[e.dataset.k]; });
 document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input', async () => { opt[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.tagName === 'SELECT' ? e.value : +e.value; saveOpt(); syncOpts(); if (e.dataset.k === 'quality') game.setQuality(); if (e.dataset.k === 'gyro' && e.checked) await input.enableGyro(); }));
@@ -126,6 +126,7 @@ $('#again').onclick = () => { if (online) { online = null; show('#end', false); 
 $('#home').onclick = $('#quit').onclick = exit;
 $('#resume').onclick = () => { pause(false); show('#pause', false); }; $('#pauseB').onclick = () => pause(true);
 document.addEventListener('visibilitychange', () => { if (document.hidden && !online) pause(true); });
+input.onUnlock = () => pause(true); // Esc를 누르면 브라우저가 마우스를 풀어 준다. 그때 일시정지 창을 띄운다
 addEventListener('orientationchange', () => setTimeout(() => input.recenter(), 400));
 
 drawSide(); syncOpts();
@@ -133,7 +134,8 @@ input.initPlatform().then((s) => { if (s === 'unavailable' && touch) show('#gyro
 let last = performance.now();
 function loop(now) {
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; game.watch(raw);
-  if (input.take('pause')) pause(online ? $('#pause').hidden : game.mode === 'play');
+  show('#lockHint', input.mouseTick(game.mode === 'play' && $('#pause').hidden && !$('#hud').hidden));
+  if (input.take('pause') && now - input.freeAt > 350) pause(online ? $('#pause').hidden : game.mode === 'play');
   game.frame(dt); if (!window.__hold) requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

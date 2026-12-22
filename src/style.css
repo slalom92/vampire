@@ -56,7 +56,7 @@ h2{font-size:28px;margin:0 0 6px;line-height:1.3}.lead{margin:10px 0 18px;color:
 dl{display:grid;grid-template-columns:1fr auto;margin:0;gap:4px 10px}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}dt{color:var(--dim)}
 @media (orientation:portrait){#night{top:calc(var(--t) + 74px);width:62vw}#bars{width:52vw}#toast{top:21%}}
 @media (max-height:420px){#btns{scale:.9;transform-origin:bottom right}h1{font-size:38px}.lead{margin:6px 0 10px}.pick button{min-height:62px;padding:8px 14px}}
-@media (hover:hover) and (pointer:fine){#btns button::after{position:absolute;right:3px;bottom:0;font-size:11px;color:var(--amber)}#b-attack::after{content:'E'}#b-dash::after{content:'1'}#b-jump::after{content:'Space'}#b-bat::after{content:'2'}#b-feed::after{content:'3'}}
+@media (hover:hover) and (pointer:fine){#btns button::after{position:absolute;right:3px;bottom:0;font-size:11px;color:var(--amber)}#b-attack::after{content:'클릭·E'}#b-dash::after{content:'1'}#b-jump::after{content:'Space'}#b-bat::after{content:'2'}#b-feed::after{content:'3'}}
 #gyroNote{font-size:13px;color:var(--amber);margin:0 0 8px}
 #build{position:fixed;inset:0;display:grid;place-items:center;background:#0b0a16e6;font-size:17px;z-index:5}
 select{font:inherit;color:var(--bone);background:#141222;border:2px solid var(--line);min-height:36px;padding:2px 8px;border-radius:0}
@@ -88,3 +88,4 @@ select{font:inherit;color:var(--bone);background:#141222;border:2px solid var(--
 #foe{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:12px;text-shadow:0 1px 0 #000}#foe span{flex:none}
 #foe b{flex:1;height:14px;background:#0b0a16cc;border:2px solid #ece6da66}#foe i{display:block;height:100%;background:#ff4d6d;transform-origin:left;transition:transform .12s}#foe.hit b{border-color:#fff}
 #hud.vs #toast{top:27%}
+#lockHint{position:absolute;left:50%;bottom:18%;transform:translateX(-50%);padding:7px 14px;background:#0b0a16d9;border:2px solid var(--amber);font-size:14px;white-space:nowrap}
