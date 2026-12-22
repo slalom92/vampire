@@ -3,6 +3,7 @@ import './duel.css';
 import { Game } from './game.js';
 import { Input, opt, saveOpt } from './input.js';
 import { STAGES, MATES, MINI } from './config.js';
+import { MAPS } from './maps.js';
 import { hero } from './hunt.js';
 import { battle, practice, versus, IDS, enabled, _cur } from './duel.js';
 import { unlock } from './audio.js';
@@ -59,7 +60,7 @@ const lockKey = () => (side === 'hunter' ? 'unlockedH' : 'unlocked'), open = () 
 let stage = open();
 
 function drawStages() {
-  $('#stages').innerHTML = STAGES.map((s, i) => `<button data-i="${i}" aria-pressed="${i === stage}" ${i > open() ? 'disabled style="opacity:.4"' : ''}>${s.name}</button>`).join('');
+  $('#stages').innerHTML = STAGES.map((s, i) => `<button data-i="${i}" aria-pressed="${i === stage}" ${i > open() ? 'disabled style="opacity:.4"' : ''}>${i + 1}. ${MAPS[i].name}</button>`).join('');
   $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; drawStages(); building(() => game.load(stage, 'vampire')); }));
 }
 const HOW = {

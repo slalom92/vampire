@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { HUNT, THRALL, VAMP, HUNT_STAGE, MATES, DUEL } from './config.js';
 import { makeHero, makeThrall, makeLord, makeMate, makeTrap, makeTomb, makeBat, makeCitizen } from './actors.js';
-import { NODES } from './world.js';
 import { opt, saveOpt } from './input.js';
 import { sfx, buzz } from './audio.js';
 
@@ -20,13 +19,13 @@ export class Hunt {
   constructor(game, R) {
     this.g = game; this.h = hero(); this.kills = 0; this.lord = false; this.lost = []; this.reveal = 0; this.traps = []; this.tracers = [];
     this.items = { ...HUNT.items }; this.gun = this.h.weapon === 'gun'; this.clip = HUNT.gun.clip; this.reloadT = 0; this.lampOn = true; this.lit = true; this.healT = 0; this.traceT = 0; this.trace = null; this.gained = 0; this.pickT = 1.2;
-    const p = game.p; p.pos.set(12, 0, 0.5); p.yaw = game.camYaw = Math.PI; game.camPitch = -0.14; p.hp = this.maxHp;
+    const p = game.p; p.pos.copy(game.world.hunterSpawn); p.yaw = game.camYaw = Math.PI; game.camPitch = -0.14; p.hp = this.maxHp;
     game.level.remove(p.body.g); p.body = makeHero(this.h.weapon); game.level.add(p.body.g);
     // 배치: 시작 지점에서 떨어진 교차로
-    const spots = []; for (const x of NODES) for (const z of NODES) if (Math.hypot(x - 12, z) > 22) spots.push([x, z]);
+    const spots = []; const S = game.world.hunterSpawn; for (const [x, z] of game.world.nodes) if (Math.hypot(x - S.x, z - S.z) > 22) spots.push([x, z]);
     const take = (f = () => true) => { const c = spots.filter(([x, z]) => f(x, z)), s = c[Math.floor(R() * c.length)] || spots[0]; if (spots.length > 1) spots.splice(spots.indexOf(s), 1); return s; };
-    const si = game.si; for (let i = 0; i < HUNT_STAGE.thralls[si]; i++) { const [x, z] = i ? take() : [0, 24]; this.foe('thrall', makeThrall(R), x, z, R, THRALL.hp * HUNT_STAGE.hp[si]); }
-    const [lx, lz] = take((x, z) => Math.hypot(x - 12, z) > 48), v = this.foe('vampire', makeLord(), lx, lz, R, VAMP.hp[si]); v.bat = makeBat(); v.bat.g.visible = false; game.level.add(v.bat.g); v.batCd = 3; v.fled = false; this.vamp = v;
+    const si = game.si; for (let i = 0; i < HUNT_STAGE.thralls[si]; i++) { const [x, z] = i ? take() : take((x, z) => Math.hypot(x - S.x, z - S.z) < 45); this.foe('thrall', makeThrall(R), x, z, R, THRALL.hp * HUNT_STAGE.hp[si]); }
+    const [lx, lz] = take((x, z) => Math.hypot(x - S.x, z - S.z) > 60), v = this.foe('vampire', makeLord(), lx, lz, R, VAMP.hp[si]); v.bat = makeBat(); v.bat.g.visible = false; game.level.add(v.bat.g); v.batCd = 3; v.fled = false; this.vamp = v;
     for (let i = 0; i < HUNT_STAGE.citizens[si]; i++) { const [x, z] = take(); game.addNpc('citizen', makeCitizen(R), x, z, R).mark.visible = false; }
     this.h.mates.forEach((m, i) => this.join(m, i));
     this.tracerGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -159,7 +158,7 @@ export class Hunt {
   pickTarget(n, fov) {
     const p = this.g.p; let b = null, bd = 99; for (const t of [p, ...this.mates]) { const d = flat(t.pos, n.pos) + (t === p ? 0 : 1.5), r = t === p ? (this.lit ? 21 : 12) : 14; if (d < bd && this.see(n, t, n.state === 'chase' ? r * 1.4 : r, fov)) { bd = d; b = t; } } return b;
   }
-  toward(n, pos, sp, dt, saw) { const g = this.g; if (saw || flat(pos, n.pos) < 11) { n.nav = false; return g.go(n, pos.x, pos.z, sp, dt); } if (!n.nav) { n.nav = true; g.snap(n); } g.roam(n, sp, dt, pos); return false; }
+  toward(n, pos, sp, dt, saw) { const g = this.g; if ((saw || flat(pos, n.pos) < 11) && g.sameLv(n.pos, pos)) { n.nav = false; return g.go(n, pos.x, pos.z, sp, dt); } if (!n.nav) { n.nav = true; g.snap(n); } g.roam(n, sp, dt, pos); return false; }
   strike(n, t) {
     const g = this.g, p = g.p, c = n.cfg; if (t.dead || flat(t.pos, n.pos) > c.range + 0.15 || Math.abs(t.pos.y - n.pos.y) > 1.6 || Math.abs(ang(yawOf(t.pos.x - n.pos.x, t.pos.z - n.pos.z) - n.yaw)) > 1) return;
     if (t === p && g.mini) { if (p.inv <= 0) this.duel(n, false); return; }
@@ -168,7 +167,7 @@ export class Hunt {
   unbat(n) { if (n.bat && n.bat.g.visible) { n.bat.g.visible = false; n.vy = 0; sfx.bat(); this.g.fx.burst(n.pos.x, n.pos.y + 0.8, n.pos.z, '#2a2238', 16, 4, 0.2); } n.batCd = VAMP.batEvery; }
   // 박쥐로 날아 거리를 좁히거나 달아난다. 이동 전체를 직접 처리하므로 true를 돌려준다.
   batMove(n, dt) {
-    const g = this.g, t = n.flee ? n.flee : n.tg.pos, dx = t.x - n.pos.x, dz = t.z - n.pos.z, d = Math.hypot(dx, dz) || 1, hy = n.flee ? 11 : Math.min(9, 1 + d * 0.55); n.timer += dt; n.hitT -= dt; n.vy = 0;
+    const g = this.g, t = n.flee ? n.flee : n.tg.pos, dx = t.x - n.pos.x, dz = t.z - n.pos.z, d = Math.hypot(dx, dz) || 1, gr = g.world.h(n.pos.x, n.pos.z) ?? n.pos.y, hy = gr + (n.flee ? 12 : Math.min(9, 1 + d * 0.55)); n.timer += dt; n.hitT -= dt; n.vy = 0;
     n.yaw = yawOf(dx, dz); g.slide(n, (dx / d) * VAMP.batSpeed * dt, clamp(hy - n.pos.y, -9 * dt, 9 * dt), (dz / d) * VAMP.batSpeed * dt, false) && g.slide(n, 0, 9 * dt, 0, false);
     const b = n.bat, w = Math.sin(g.time * 20) * 0.75; b.g.visible = true; n.m.g.visible = false; b.g.position.copy(n.pos); b.g.position.y += 0.4; b.g.rotation.set(0, n.yaw, 0, 'YXZ'); b.l.a.rotation.z = -w; b.r.a.rotation.z = w; b.l.b.rotation.z = -w * 0.7; b.r.b.rotation.z = w * 0.7;
     if (d < (n.flee ? 3 : 2.2) || n.timer > (n.flee ? 7 : 3)) { this.unbat(n); n.m.g.visible = true; if (n.flee) { n.flee = null; n.state = 'walk'; g.snap(n); } else { n.state = 'chase'; } n.timer = 0; }
@@ -177,7 +176,7 @@ export class Hunt {
     const g = this.g, p = g.p, c = n.cfg, hot = this.reveal > 0; n.arm = undefined; n.preyCd -= dt; n.batCd -= dt;
     const d0 = flat(p.pos, n.pos); n.mark.visible = hot || !['walk', 'prey'].includes(n.state) || (d0 < 20 && this.see(p, n, 20, 4)); n.mark.material.color.set(n.state === 'windup' ? 0xff2038 : n.state === 'stagger' || n.state === 'stun' ? 0x9fe8ff : n.kind === 'vampire' ? 0xff3a8c : 0xffa03f); n.mark.scale.setScalar((n.state === 'windup' ? 0.5 : 0.32) * clamp(d0 / 16, 1, 2.4));
     if (n.kind === 'vampire' && n.m.cape) { n.m.cape.rotation.x = n.moving ? 0.6 : 0.12; n.m.cape.low.rotation.x = Math.sin(g.time * 9) * 0.12 + 0.1; }
-    if (n.kind === 'vampire' && !n.fled && n.hp < n.max * 0.35 && !(g.mini && n.weak) && !['stagger', 'stun'].includes(n.state)) { n.fled = true; const f = NODES.flatMap((x) => NODES.map((z) => ({ x, z }))).filter((q) => Math.hypot(q.x - p.pos.x, q.z - p.pos.z) > 40); n.flee = f[Math.floor(Math.random() * f.length)]; n.state = 'bat'; n.timer = 0; sfx.bat(); g.say('뱀파이어가 상처를 입고 달아났습니다! 흔적을 쫓으세요.', 3.5); return; }
+    if (n.kind === 'vampire' && !n.fled && n.hp < n.max * 0.35 && !(g.mini && n.weak) && !['stagger', 'stun'].includes(n.state)) { n.fled = true; const f = g.world.nodes.map(([x, z]) => ({ x, z })).filter((q) => Math.hypot(q.x - p.pos.x, q.z - p.pos.z) > 40); n.flee = f[Math.floor(Math.random() * f.length)]; n.state = 'bat'; n.timer = 0; sfx.bat(); g.say('뱀파이어가 상처를 입고 달아났습니다! 흔적을 쫓으세요.', 3.5); return; }
     if ((n.look -= dt) <= 0) { n.look = 0.25; const t = this.pickTarget(n, n.state === 'chase' ? 3.2 : 1.05); n.saw = !!t; if (t) { if (n.state === 'walk' || n.state === 'prey') this.wake(n, t); n.tg = t; n.last = t.pos.clone(); } }
     if (hot && n.state === 'chase' && !n.saw) { n.last = p.pos.clone(); n.tg = p; n.timer = 0; }
     if (n.tg?.dead) { n.tg = p; n.saw = false; }
@@ -189,7 +188,7 @@ export class Hunt {
       case 'prey': { // 시민 습격: 비명이 위치를 알려 준다
         const q = n.prey; if (q.dead || n.timer > 9) { n.state = 'walk'; n.preyCd = 14; g.snap(n); return; }
         if (q.state === 'walk' && flat(q.pos, n.pos) < 6) { q.state = 'flee'; q.timer = 0; q.from = n; g.snap(q); sfx.scream(); this.trace = { x: q.pos.x, z: q.pos.z, scream: true }; this.traceT = 6; g.say('비명이 들렸습니다! 표시를 따라가세요.', 2.6); }
-        if (flat(q.pos, n.pos) < 1.3) { q.dead = true; q.state = 'dead'; q.timer = 0; q.mark.visible = false; n.hp = Math.min(n.max, n.hp + 20); n.state = 'walk'; n.preyCd = 24; g.snap(n); g.fx.burst(q.pos.x, 1, q.pos.z, '#c3183a', 12, 4); } else this.toward(n, q.pos, c.chase, dt, false); return;
+        if (flat(q.pos, n.pos) < 1.3) { q.dead = true; q.state = 'dead'; q.timer = 0; q.mark.visible = false; n.hp = Math.min(n.max, n.hp + 20); n.state = 'walk'; n.preyCd = 24; g.snap(n); g.fx.burst(q.pos.x, q.pos.y + 1, q.pos.z, '#c3183a', 12, 4); } else this.toward(n, q.pos, c.chase, dt, false); return;
       }
       case 'chase': {
         if (n.saw) n.timer = 0; if (n.timer > c.lose) { n.state = 'walk'; n.nav = false; g.snap(n); return; }
@@ -211,17 +210,17 @@ export class Hunt {
     if (n.dead) return; const g = this.g; n.hp -= v; n.hitT = 0.16; const l = flat(n.pos, from.pos) || 1; n.kx = ((n.pos.x - from.pos.x) / l) * 4; n.kz = ((n.pos.z - from.pos.z) / l) * 4; sfx.hit(); g.fx.burst(n.pos.x, n.pos.y + 1.1, n.pos.z, '#c3183a', 7, 4); if (n.hp > 0) return;
     // 영구 사망: 기록에서 바로 지운다
     n.dead = true; n.state = 'dead'; n.timer = 0; n.mark.visible = n.bar.visible = false; this.lost.push(n.rec.name); this.h.mates = this.h.mates.filter((m) => m !== n.rec); this.h.fallen = [...this.h.fallen, n.rec].slice(-8); saveOpt();
-    const t = makeTomb(COLOR[n.rec.attr]); t.position.set(n.pos.x, 0, n.pos.z); t.rotation.y = n.yaw; g.level.add(t); sfx.lose(); buzz(120); g.say(`${iga(n.rec.name)} 쓰러졌습니다. 다시는 돌아오지 않습니다.`, 4, true);
+    const t = makeTomb(COLOR[n.rec.attr]); t.position.copy(n.pos); t.rotation.y = n.yaw; g.level.add(t); sfx.lose(); buzz(120); g.say(`${iga(n.rec.name)} 쓰러졌습니다. 다시는 돌아오지 않습니다.`, 4, true);
   }
   mateAI(n, dt) {
     const g = this.g, p = g.p, c = n.cfg, dp = flat(p.pos, n.pos); n.arm = undefined; n.cd -= dt; n.mark.visible = false;
-    if (dp > 26 || p.pos.y > 2.5 && dp > 12) n.far += dt; else n.far = 0; if (n.far > 4) { n.far = 0; n.pos.set(p.pos.x + Math.sin(p.yaw) * 1.4, p.pos.y, p.pos.z + Math.cos(p.yaw) * 1.4); if (g.col.hit(n.pos.x, n.pos.y + 0.02, n.pos.z, n.r, n.h)) n.pos.copy(p.pos); n.nav = false; }
+    if (dp > 26 || Math.abs(p.pos.y - n.pos.y) > 4 && dp > 12) n.far += dt; else n.far = 0; if (n.far > 4) { n.far = 0; n.pos.set(p.pos.x + Math.sin(p.yaw) * 1.4, p.pos.y, p.pos.z + Math.cos(p.yaw) * 1.4); if (g.col.hit(n.pos.x, n.pos.y + 0.02, n.pos.z, n.r, n.h)) n.pos.copy(p.pos); n.nav = false; }
     if ((n.look = (n.look || 0) - dt) <= 0) { n.look = 0.3; n.enemy = this.foes.filter((f) => flat(f.pos, p.pos) < (c.range > 5 ? 20 : 11) && !['walk', 'prey'].includes(f.state) && (f.state !== 'bat' || c.range > 5) && g.col.clear(g.eye(n), g.eye(f))).sort((a, b) => flat(a.pos, n.pos) - flat(b.pos, n.pos))[0]; }
     const e = n.enemy && !n.enemy.dead ? n.enemy : null;
     if (n.hitting > 0) { n.hitting -= dt; n.arm = 2.4; if (n.hitting <= 0 && e) { if (c.range > 5) { this.tracer(g.eye(n, 1.3), g.eye(e, 1.1), '#c8f0a0'); sfx.dash(); this.hurtFoe(e, c.damage * (1 + this.h.level * 0.06), n.pos, 2, true); } else if (flat(e.pos, n.pos) < c.range + 0.5) { sfx.slash(); this.hurtFoe(e, c.damage * (1 + this.h.level * 0.06), n.pos, 3); } } return; }
-    if (e) { const d = flat(e.pos, n.pos); n.yaw += clamp(ang(yawOf(e.pos.x - n.pos.x, e.pos.z - n.pos.z) - n.yaw), -8 * dt, 8 * dt); if (d < c.range && n.cd <= 0) { n.hitting = 0.32; n.cd = c.every; return; } if (c.range < 5 && d > c.range - 0.5) { g.go(n, e.pos.x, e.pos.z, 5.6, dt); return; } if (c.range > 5 && d < 5) { g.go(n, n.pos.x * 2 - e.pos.x, n.pos.z * 2 - e.pos.z, 4.6, dt); return; } if (d < c.range) { n.arm = c.range > 5 ? 1.4 : undefined; return; } }
+    if (e) { const d = flat(e.pos, n.pos); n.yaw += clamp(ang(yawOf(e.pos.x - n.pos.x, e.pos.z - n.pos.z) - n.yaw), -8 * dt, 8 * dt); if (d < c.range && n.cd <= 0) { n.hitting = 0.32; n.cd = c.every; return; } if (c.range < 5 && d > c.range - 0.5) { this.toward(n, e.pos, 5.6, dt, true); return; } if (c.range > 5 && d < 5) { g.go(n, n.pos.x * 2 - e.pos.x, n.pos.z * 2 - e.pos.z, 4.6, dt); return; } if (d < c.range) { n.arm = c.range > 5 ? 1.4 : undefined; return; } }
     // 대형을 이뤄 따라오기
-    const a = p.yaw + [1.3, -1.3, 0.75, -0.75][n.slot % 4], r = n.slot % 4 < 2 ? 2.1 : 3, q = { x: p.pos.x - Math.sin(a) * r, z: p.pos.z - Math.cos(a) * r }, dq = flat(q, n.pos); if (dq > 1.1) this.toward(n, dp > 4 ? p.pos : q, dp > 6 ? 7.4 : 5.2, dt, dp < 11); else if (!p.moving) n.yaw += clamp(ang(p.yaw - n.yaw), -4 * dt, 4 * dt);
+    const a = p.yaw + [1.3, -1.3, 0.75, -0.75][n.slot % 4], r = n.slot % 4 < 2 ? 2.1 : 3, q = { x: p.pos.x - Math.sin(a) * r, z: p.pos.z - Math.cos(a) * r }, dq = flat(q, n.pos); if (dq > 1.1) this.toward(n, dp > 4 || !g.sameLv(q, p.pos) ? p.pos : q, dp > 6 ? 7.4 : 5.2, dt, dp < 11); else if (!p.moving) n.yaw += clamp(ang(p.yaw - n.yaw), -4 * dt, 4 * dt);
   }
 
   /* ---------- 자세, 화면 ---------- */

@@ -1,8 +1,8 @@
 // 밸런스 수치 모음. 재미를 조절할 때는 이 파일만 고치면 됩니다.
 export const STAGES = [
-  { name: '첫 번째 밤', night: 180, citizens: 9, hunters: 1, priests: 1, lampRate: 0.75 },
-  { name: '두 번째 밤', night: 160, citizens: 8, hunters: 2, priests: 2, lampRate: 0.9 },
-  { name: '세 번째 밤', night: 140, citizens: 7, hunters: 3, priests: 2, lampRate: 1 },
+  { name: '첫 번째 밤', night: 210, citizens: 13, hunters: 2, priests: 1, lampRate: 0.75 },
+  { name: '두 번째 밤', night: 200, citizens: 12, hunters: 3, priests: 2, lampRate: 0.9 },
+  { name: '세 번째 밤', night: 190, citizens: 11, hunters: 4, priests: 3, lampRate: 1 },
 ];
 
 export const PLAYER = {
@@ -48,7 +48,7 @@ export const HUNT = {
 };
 export const THRALL = { hp: 62, walk: 1.7, chase: 5.0, damage: 12, windup: 0.6, range: 2.3, recover: 0.9, lose: 7 };
 export const VAMP = { hp: [320, 450, 580], crit: 2, walk: 2.2, chase: 5.7, damage: 21, windup: 0.46, range: 2.7, recover: 0.75, lose: 12, batSpeed: 14, batEvery: 5.5 };
-export const HUNT_STAGE = { thralls: [5, 6, 7], citizens: [7, 6, 5], hp: [1, 1.35, 1.75], damage: [1, 1.25, 1.5] }; // 밤마다 부하 수와 적의 강함
+export const HUNT_STAGE = { thralls: [7, 8, 9], citizens: [9, 8, 7], hp: [1, 1.35, 1.75], damage: [1, 1.25, 1.5] }; // 밤마다 부하 수와 적의 강함
 export const MATES = {
   fire: { name: '불', desc: '횃불로 주변을 밝혀 어둠 속에서도 힘을 유지', hp: 70, damage: 10, every: 1.1, range: 2.2 },
   holy: { name: '신성', desc: '나와 동료의 체력을 천천히 회복', hp: 60, damage: 5, every: 1.3, range: 2.2, heal: 2.6 },
