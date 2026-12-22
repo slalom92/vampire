@@ -81,7 +81,7 @@ export const VS = {
 // metered.ca 무료 계정의 앱 이름과 TURN API Key를 넣는다. 비워 두면 직접 연결만 시도한다(같은 와이파이용).
 export const TURN = {
   app: 'slalom92',   // 예: 'dongteugi'  (dongteugi.metered.live 라면 앞부분만)
-  key: '9qF71Za0Mag5vEEs',   // TURN Server 화면의 API Key
+  key: '50aca638c7a29a65ac9a547de85633f8698b',   // TURN Server 화면의 API Key
 };
 export const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
   /*
