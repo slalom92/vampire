@@ -57,7 +57,9 @@ export class Input {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   bindKeys() {
-    const map = { KeyJ: 'attack', KeyK: 'dash', ShiftLeft: 'dash', Space: 'jump', KeyF: 'bat', KeyE: 'feed', KeyQ: 'cross', Equal: 'zin', NumpadAdd: 'zin', Minus: 'zout', NumpadSubtract: 'zout', Escape: 'pause' };
+    const map = { KeyE: 'attack', Space: 'jump', ShiftLeft: 'dash', Equal: 'zin', NumpadAdd: 'zin', Minus: 'zout', NumpadSubtract: 'zout', Escape: 'pause' };
+    // 스킬은 숫자키 1~4 (숫자패드 포함)
+    ['dash', 'bat', 'feed', 'cross'].forEach((n, i) => { map['Digit' + (i + 1)] = map['Numpad' + (i + 1)] = n; });
     addEventListener('keydown', (e) => { if (map[e.code]) { if (!e.repeat) this.pressed.add(map[e.code]); this.held.add(map[e.code]); if (e.code === 'Space') e.preventDefault(); } this.keys.add(e.code); });
     addEventListener('keyup', (e) => { if (map[e.code]) this.held.delete(map[e.code]); this.keys.delete(e.code); });
     addEventListener('blur', () => { this.keys.clear(); this.held.clear(); });

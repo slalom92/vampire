@@ -23,7 +23,7 @@ const ui = {
     if (s.hunt) set($('#obj'), 'text', `부하 ${s.fed}/${s.goal} 또는 뱀파이어 처치 · 일출까지 ${tm}`);
     $('#hud').classList.toggle('fly', s.fly); $('#hud').classList.toggle('hunt', !!s.hunt);
     const f = $('#b-feed'); set(f, 'text', s.carry ? '흡혈' : '납치'); f.classList.toggle('ready', s.target || (s.carry && !s.fly)); f.classList.toggle('off', !s.target && !s.carry);
-    set($('#b-bat s'), 'transform', `scaleY(${s.blood.toFixed(2)})`); set($('#b-bat span'), 'text', s.fly ? '해제' : '박쥐'); $('#b-bat').classList.toggle('full', s.blood >= 0.995 || s.fly); $('#b-dash').classList.toggle('off', !s.dash);
+    set($('#b-bat s'), 'transform', `scaleY(${s.blood.toFixed(2)})`); set($('#b-bat span'), 'text', s.fly ? '해제' : '박쥐'); $('#b-bat').classList.toggle('full', s.blood >= 0.995 || s.fly); $('#b-dash').classList.toggle('off', !s.dash && !s.fly); set($('#b-jump'), 'text', s.fly ? '상승' : '점프'); set($('#b-dash'), 'text', s.fly ? '하강' : '대시');
     if (s.hunt) {
       set(f, 'text', `마늘 ${s.items.garlic}`); f.classList.remove('ready'); f.classList.toggle('off', !s.items.garlic); const c = $('#b-cross'); set(c, 'text', `십자가 ${s.items.cross}`); c.classList.toggle('off', !s.items.cross);
       set($('#b-bat span'), 'text', s.lampOn ? '등불 끔' : '등불 켬'); $('#b-bat').classList.toggle('full', s.lampOn); set($('#b-attack'), 'text', s.gun ? `발사 ${s.ammo}` : '찌르기');
@@ -60,9 +60,9 @@ function drawStages() {
   $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; drawStages(); building(() => game.load(stage, 'vampire')); }));
 }
 const HOW = {
-  vampire: touch ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전, 두 손가락으로 확대·축소'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '핸들처럼 기울여 선회']]
-    : [['WASD', '이동, 비행 방향'], ['드래그 / 휠', '시점 회전 / 확대·축소'], ['J / K / Space', '할퀴기 / 대시 / 점프'], ['F / E', '박쥐 변신 / 납치, 길게 흡혈']],
-  hunter: [...(touch ? [['왼쪽 / 오른쪽 화면', '이동 / 시점'], ['자이로', '폰을 돌려 조준']] : [['WASD, 드래그', '이동, 시점'], ['J / K / F', '공격 / 대시 / 등불']]), ['빛', '어둠 속에서는 공격력이 40%로 떨어짐'], [touch ? '마늘, 십자가' : 'E / Q', touch ? '바닥에 숨겨 두는 함정' : '마늘 / 십자가 숨기기']],
+  vampire: touch ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전, 두 손가락으로 확대·축소'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '앞뒤로 기울여 이동, 좌우로 회전']]
+    : [['WASD', '이동 (비행 중에는 Space 상승, 1 하강)'], ['드래그 / 휠', '시점 회전 / 확대·축소'], ['E / Space', '할퀴기 / 점프'], ['1 / 2 / 3', '대시 / 박쥐 변신 / 납치, 길게 흡혈']],
+  hunter: [...(touch ? [['왼쪽 / 오른쪽 화면', '이동 / 시점'], ['자이로', '폰을 돌려 조준']] : [['WASD, 드래그', '이동, 시점'], ['E / Space / 1 / 2', '공격 / 점프 / 대시 / 등불']]), ['빛', '어둠 속에서는 공격력이 40%로 떨어짐'], [touch ? '마늘, 십자가' : '3 / 4', touch ? '바닥에 숨겨 두는 함정' : '마늘 / 십자가 숨기기']],
 };
 function drawSide() {
   document.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.side === side));
@@ -75,7 +75,7 @@ document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { sid
 document.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => { hero().weapon = b.dataset.w; saveOpt(); drawSide(); }));
 
 document.querySelectorAll('[data-opts]').forEach((box) => {
-  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 상하 반전</label><label><input type="checkbox" data-k="sound"> 소리</label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>`;
+  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 소리</label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>`;
 });
 const syncOpts = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.type === 'checkbox') e.checked = opt[e.dataset.k]; else e.value = opt[e.dataset.k]; });
 document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input', async () => { opt[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.tagName === 'SELECT' ? e.value : +e.value; saveOpt(); syncOpts(); if (e.dataset.k === 'quality') game.setQuality(); if (e.dataset.k === 'gyro' && e.checked) await input.enableGyro(); }));

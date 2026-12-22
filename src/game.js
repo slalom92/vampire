@@ -182,30 +182,35 @@ export class Game {
     const p = this.p;
     if (p.fly) { this.unbat(); return; }
     if (p.blood < P.blood - 0.5) { this.say('혈액 게이지가 가득 차야 변신할 수 있습니다.', 2); return; }
-    p.fly = true; p.pitch = 0.5; p.yaw = this.camYaw; p.feedT = 0; p.vel.set(0, 0, 0); this.camPitch = -0.15; p.r = 0.45; p.h = 0.9; p.pos.y += 0.8;
+    p.fly = true; p.pitch = 0; p.yaw = this.camYaw; p.feedT = 0; p.vel.set(0, 7, 0); this.camPitch = -0.2; p.r = 0.45; p.h = 0.9; p.pos.y += 0.8;
     this.input.recenter(); sfx.bat(); buzz(30); this.fx.burst(p.pos.x, p.pos.y + 0.8, p.pos.z, '#2a2238', 22, 5, 0.2);
-    this.tip('fly', this.input.gyroOk ? '폰을 핸들처럼 기울여 선회하고, 몸쪽으로 당기면 상승합니다.' : '스틱을 좌우로 밀면 선회, 위로 밀면 상승합니다.', 5);
+    this.tip('fly', this.input.gyroOk ? '폰을 앞으로 기울이면 전진, 좌우로 기울이면 회전합니다. 높이는 [상승], [하강]으로 조절하세요.' : '움직이는 방향으로 납니다. 높이는 [상승], [하강]으로 조절하세요.', 5);
   }
   unbat() {
     const p = this.p; p.fly = false; p.r = 0.4; p.h = 1.75; p.vel.set(0, 0, 0); p.ground = false;
     // 좁은 틈에서 풀리면 위로 밀어 올린다
     for (let i = 0; i < 30 && this.col.hit(p.pos.x, p.pos.y + 0.02, p.pos.z, p.r, p.h); i++) p.pos.y += 0.5;
-    this.camYaw = p.yaw; sfx.bat(); this.fx.burst(p.pos.x, p.pos.y + 0.8, p.pos.z, '#2a2238', 18, 4, 0.2);
+    sfx.bat(); this.fx.burst(p.pos.x, p.pos.y + 0.8, p.pos.z, '#2a2238', 18, 4, 0.2);
   }
+  // 입력한 방향으로만 난다. 아무것도 누르지 않으면 제자리에 떠 있다.
   fly(dt) {
-    const p = this.p, a = this.input.axis(), g = this.input.gyroSteer();
-    const sx = clamp(a.x + g.x, -1, 1), sy = clamp(a.y + g.y, -1, 1);
-    p.roll = lerp(p.roll, sx, 1 - Math.exp(-7 * dt)); p.yaw -= p.roll * BAT.turn * dt;
-    p.pitch = lerp(p.pitch, sy * BAT.maxPitch, 1 - Math.exp(-4 * dt));
-    if (p.pos.y > 34) p.pitch = Math.min(p.pitch, 0);
-    const v = BAT.speed * (p.carry ? 0.8 : 1) * (1 - p.pitch * 0.22), c = Math.cos(p.pitch);
-    const y0 = p.pos.y; if (this.slide(p, -Math.sin(p.yaw) * c * v * dt, Math.sin(p.pitch) * v * dt, -Math.cos(p.yaw) * c * v * dt, false)) { if (!this.bumpT || this.time - this.bumpT > 0.5) { this.shake = 0.25; sfx.hit(); this.bumpT = this.time; } p.pos.y += 5 * dt; }
-    if (p.pos.y < 0.5) p.pos.y = Math.max(0.5, y0);
+    const p = this.p, a = this.input.axis(), g = this.input.gyroSteer(), H = this.input.held;
+    this.camYaw -= g.x * BAT.turn * dt; // 폰을 좌우로 기울이면 방향 전환
+    const x = a.x, y = clamp(a.y - g.y, -1, 1), up = (H.has('jump') ? 1 : 0) - (H.has('dash') ? 1 : 0), s = Math.sin(this.camYaw), c = Math.cos(this.camYaw);
+    // 위나 아래를 보면서 전진하면 그쪽으로 오르내린다. 정면 근처에서는 높이를 유지한다.
+    const v = this.camPitch + 0.2, tilt = clamp(Math.sign(v) * Math.max(0, Math.abs(v) - 0.16) * 1.3, -1.1, 1.1), sp = BAT.speed * (p.carry ? 0.8 : 1), f = y * Math.cos(tilt);
+    let wx = (x * c - f * s) * sp, wz = (-x * s - f * c) * sp, wy = y * Math.sin(tilt) * sp + up * BAT.lift; if (p.pos.y > 34) wy = Math.min(wy, 0);
+    const k = 1 - Math.exp(-(x || y || up ? 6 : 8) * dt); p.vel.x += (wx - p.vel.x) * k; p.vel.y += (wy - p.vel.y) * k; p.vel.z += (wz - p.vel.z) * k;
+    if (p.vel.length() < 0.05) p.vel.set(0, 0, 0);
+    const y0 = p.pos.y, h = Math.hypot(p.vel.x, p.vel.z);
+    if (this.slide(p, p.vel.x * dt, p.vel.y * dt, p.vel.z * dt, false) && h > 7) { if (!this.bumpT || this.time - this.bumpT > 0.5) { this.shake = 0.2; sfx.hit(); this.bumpT = this.time; } p.vel.x *= 0.3; p.vel.z *= 0.3; }
+    if (p.pos.y < 0.5) p.pos.y = Math.max(0.5, Math.min(y0, 0.5));
+    const want = h > 1 ? yawOf(p.vel.x, p.vel.z) : this.camYaw, dy = ang(want - p.yaw); p.yaw += dy * (1 - Math.exp(-8 * dt));
+    p.roll = lerp(p.roll, clamp(g.x * 0.8 - dy * 0.9, -1, 1), 1 - Math.exp(-7 * dt)); p.pitch = lerp(p.pitch, clamp(p.vel.y / BAT.speed, -0.8, 0.8) - h * 0.012, 1 - Math.exp(-6 * dt));
     p.blood -= (P.blood / BAT.duration) * dt;
-    this.camYaw += ang(p.yaw - this.camYaw) * (1 - Math.exp(-5 * dt)); this.camPitch = lerp(this.camPitch, -0.2 + p.pitch * 0.55, 1 - Math.exp(-4 * dt));
     if (this.time - (this.flapT || 0) > 0.33) { this.flapT = this.time; sfx.flap(); }
     if (p.blood <= 0) { p.blood = 0; this.unbat(); this.say('혈액이 바닥나 사람 모습으로 돌아왔습니다.'); }
-    for (const k of ['attack', 'dash', 'jump']) this.input.take(k);
+    for (const q of ['attack', 'dash', 'jump']) this.input.take(q);
   }
   walk(dt) {
     const p = this.p, a = this.input.axis(), m = Math.hypot(a.x, a.y), s = Math.sin(this.camYaw), c = Math.cos(this.camYaw);

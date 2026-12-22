@@ -13,7 +13,8 @@ export const PLAYER = {
 };
 
 export const BAT = {
-  speed: 12, turn: 1.9, maxPitch: 0.95, duration: 14, // duration: 가득 찬 게이지로 나는 시간(초)
+  speed: 12, lift: 8, turn: 1.9, // 수평 속도, 상승·하강 속도, 자이로 회전 속도
+  duration: 14, // duration: 가득 찬 게이지로 나는 시간(초)
 };
 
 export const ZOOM = { min: 0.55, max: 2, step: 0.14, speed: 1.1 }; // 카메라 거리 배율: 가장 가까이, 가장 멀리, 한 번 누를 때, 누르고 있을 때 초당
@@ -30,7 +31,7 @@ export const PRIEST = { hp: 28, walk: 1.8, crossRange: 20, crossDamage: 13 };
 export const SUN = { damage: 22, warnAt: 30 };
 
 export const GYRO = {
-  dead: 3,        // 이 각도(도)까지는 무시
+  dead: 6,        // 이 각도(도)까지는 무시
   full: 24,       // 이 각도(도)만큼 기울이면 최대 회전
   look: 1.25,     // 걸을 때 폰을 돌린 각도 대비 시점 회전 배율
 };
