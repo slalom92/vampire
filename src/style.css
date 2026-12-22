@@ -58,3 +58,6 @@ dl{display:grid;grid-template-columns:1fr auto;margin:0;gap:4px 10px}dd{margin:0
 @media (max-height:420px){#btns{scale:.9;transform-origin:bottom right}h1{font-size:38px}.lead{margin:6px 0 10px}.pick button{min-height:62px;padding:8px 14px}}
 @media (hover:hover) and (pointer:fine){#btns button::after{position:absolute;right:3px;bottom:0;font-size:11px;color:var(--amber)}#b-attack::after{content:'J'}#b-dash::after{content:'K'}#b-jump::after{content:'Space'}#b-bat::after{content:'F'}#b-feed::after{content:'E'}}
 #gyroNote{font-size:13px;color:var(--amber);margin:0 0 8px}
+#build{position:fixed;inset:0;display:grid;place-items:center;background:#0b0a16e6;font-size:17px;z-index:5}
+select{font:inherit;color:var(--bone);background:#141222;border:2px solid var(--line);min-height:36px;padding:2px 8px;border-radius:0}
+#title{background:linear-gradient(90deg,#0b0a16e0 20%,#0b0a1666)}

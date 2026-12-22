@@ -41,7 +41,7 @@ let stage = Math.min(opt.unlocked || 0, STAGES.length - 1), next = 0;
 
 function drawStages() {
   $('#stages').innerHTML = STAGES.map((s, i) => `<button data-i="${i}" aria-pressed="${i === stage}" ${i > (opt.unlocked || 0) ? 'disabled style="opacity:.4"' : ''}>${s.name}</button>`).join('');
-  $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; game.load(stage); drawStages(); }));
+  $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; drawStages(); building(() => game.load(stage)); }));
 }
 $('#howto').innerHTML = (touch
   ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '핸들처럼 기울여 선회']]
@@ -49,12 +49,14 @@ $('#howto').innerHTML = (touch
 ).map(([a, b]) => `<div><b>${a}</b> ${b}</div>`).join('');
 
 document.querySelectorAll('[data-opts]').forEach((box) => {
-  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 상하 반전</label><label><input type="checkbox" data-k="sound"> 소리</label>`;
+  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 상하 반전</label><label><input type="checkbox" data-k="sound"> 소리</label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>`;
 });
 const syncOpts = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.type === 'checkbox') e.checked = opt[e.dataset.k]; else e.value = opt[e.dataset.k]; });
-document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input', async () => { opt[e.dataset.k] = e.type === 'checkbox' ? e.checked : +e.value; saveOpt(); syncOpts(); if (e.dataset.k === 'gyro' && e.checked) await input.enableGyro(); }));
+document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input', async () => { opt[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.tagName === 'SELECT' ? e.value : +e.value; saveOpt(); syncOpts(); if (e.dataset.k === 'quality') game.setQuality(); if (e.dataset.k === 'gyro' && e.checked) await input.enableGyro(); }));
 
-function begin(i) { stage = i; for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); game.start(i); }
+// 마을의 그림자를 굽는 동안 안내를 띄운다
+function building(f) { if (game.si === stage) return f(); show('#build', true); setTimeout(() => { f(); show('#build', false); }, 40); }
+function begin(i) { stage = i; building(() => { for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); game.start(i); }); }
 function toMenu() { for (const s of ['#end', '#pause', '#hud']) show(s, false); show('#title', true); stage = Math.min(stage, opt.unlocked || 0); game.load(stage); game.mode = 'menu'; drawStages(); }
 function pause(on) { if (on && game.mode !== 'play') return; if (!on && game.mode !== 'pause') return; game.mode = on ? 'pause' : 'play'; show('#pause', on); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } }
 
@@ -76,7 +78,7 @@ drawStages(); syncOpts();
 input.initPlatform().then((s) => { if (s === 'unavailable' && touch) show('#gyroNote', true); });
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; game.watch(raw);
   if (input.take('pause')) pause(game.mode === 'play');
   game.frame(dt); if (!window.__hold) requestAnimationFrame(loop);
 }

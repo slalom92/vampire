@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { STAGES, PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN } from './config.js';
-import { buildWorld, blockMaterial, blockTexture, glowTexture, NODES } from './world.js';
-import { makeVampire, makeHunter, makePriest, makeCitizen, makeBat, makeCoffin, swing, Particles } from './actors.js';
+import { buildWorld, animateWorld, plantMaterial, flyMaterial, NODES } from './world.js';
+import { blockMaterial, MOON_DIR, SUN_DIR } from './blocks.js';
+import { blockTextures, glowTexture, mistTexture, moonTexture, plantTexture } from './textures.js';
+import { makeVampire, makeHunter, makePriest, makeCitizen, makeBat, makeCoffin, makeSlash, swing, Particles, actorMat, rim } from './actors.js';
+import { Post, QUALITY, makeClouds, makeHills } from './gfx.js';
+import { rng } from './util.js';
+import { opt } from './input.js';
 import { sfx, buzz } from './audio.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
@@ -10,62 +15,86 @@ const turnTo = (a, b, max) => a + clamp(ang(b - a), -max, max);
 const yawOf = (dx, dz) => Math.atan2(-dx, -dz); // 정면 -Z 기준
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const C = (h) => new THREE.Color(h);
-// 밤의 진행도에 따른 하늘색: [진행도, 위, 아래(안개), 블록 밝기]
+// 밤의 진행도에 따른 색: [진행도, 하늘 위, 하늘 아래(안개), 주변광]
 const SKY = [
-  [0, C('#0a0b22'), C('#1c1b3d'), C('#5d64a0')], [0.72, C('#101638'), C('#2c2750'), C('#666ba6')],
-  [0.9, C('#2b3468'), C('#a8566a'), C('#9d85ac')], [1, C('#5b86c4'), C('#ffb070'), C('#ffd9b0')],
+  [0, C('#080b20'), C('#2b3158'), C('#5f6aa6')], [0.72, C('#0f1632'), C('#3d3862'), C('#6a72ac')],
+  [0.9, C('#2b3a78'), C('#c0637a'), C('#a58cc0')], [1, C('#5f92d8'), C('#ffb877'), C('#cdbfd8')],
 ];
+const MOONLIGHT = C('#a3b4f4'), SUNLIGHT = C('#ffb36b');
 
 export class Game {
   constructor(canvas, input, ui) {
     this.input = input; this.ui = ui;
-    this.r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.r.setPixelRatio(Math.min(devicePixelRatio, 1.6));
-    this.scene = new THREE.Scene(); this.scene.fog = new THREE.FogExp2(0x1c1b3d, 0.016);
-    this.cam = new THREE.PerspectiveCamera(68, 1, 0.1, 400);
-    this.shared = { glow: glowTexture() }; this.shared.blockMat = blockMaterial(blockTexture());
-    this.hemi = new THREE.HemisphereLight(0xaab4ff, 0x4a4058, 2.2); this.sunL = new THREE.DirectionalLight(0xcdd6ff, 1.5); this.sunL.position.set(-3, 6, 4);
-    this.scene.add(this.hemi, this.sunL);
+    this.r = new THREE.WebGLRenderer({ canvas, antialias: opt.quality === 'low', powerPreference: 'high-performance' });
+    this.r.shadowMap.type = THREE.PCFShadowMap; this.canPost = Post.ok(this.r); this.post = this.canPost ? new Post(this.r) : null;
+    this.scene = new THREE.Scene(); this.scene.fog = new THREE.FogExp2(0x1c1b3d, 0.0135);
+    this.cam = new THREE.PerspectiveCamera(68, 1, 0.1, 420);
+    const glow = glowTexture(), add = { map: glow, blending: THREE.AdditiveBlending, depthWrite: false };
+    this.shared = { glow, halo: new THREE.SpriteMaterial({ ...add, color: 0xff9a40, opacity: 0.34 }), mistMat: new THREE.SpriteMaterial({ map: mistTexture(), color: 0x8f9be0, opacity: 0.2, depthWrite: false }), smokeMat: new THREE.SpriteMaterial({ map: glow, depthWrite: false, transparent: true }), plantMat: plantMaterial(plantTexture()), flyMat: flyMaterial(), blockMat: blockMaterial(blockTextures()) };
+    this.hemi = new THREE.HemisphereLight(0x8f9cff, 0x4a4060, 1.9); this.sunL = new THREE.DirectionalLight(0xffffff, 2);
+    const sc = this.sunL.shadow; sc.mapSize.set(1024, 1024); Object.assign(sc.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 90 }); sc.bias = -0.0008; sc.normalBias = 0.03; sc.radius = 2.5;
+    this.lampL = new THREE.PointLight(0xffa04a, 0, 11, 1.1); this.scene.add(this.hemi, this.sunL, this.sunL.target, this.lampL);
     this.makeSky();
     this.fx = new Particles(this.scene);
-    this.slash = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.3, 14, 1, 0.5, 2.1), new THREE.MeshBasicMaterial({ color: 0xffe9ee, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-    this.slash.rotation.order = 'YXZ'; this.slash.visible = false; this.scene.add(this.slash);
+    this.slash = makeSlash(); this.scene.add(this.slash);
     this.mode = 'menu'; this.time = 0;
-    this.resize(); addEventListener('resize', () => this.resize());
+    this.auto = matchMedia('(pointer:coarse)').matches ? 'mid' : 'high'; this.slow = 0; this.setQuality(); addEventListener('resize', () => this.resize());
     this.load(0);
   }
-  resize() { this.r.setSize(innerWidth, innerHeight, false); this.cam.aspect = innerWidth / innerHeight; this.cam.fov = innerWidth < innerHeight ? 78 : 64; this.cam.updateProjectionMatrix(); }
+  setQuality() {
+    const name = QUALITY[opt.quality] ? opt.quality : this.auto, q = this.q = QUALITY[name]; this.qName = name;
+    this.usePost = q.post && this.canPost; this.r.shadowMap.enabled = q.shadow; this.sunL.castShadow = q.shadow;
+    for (const m of [this.shared.blockMat, actorMat, this.fx?.m.material]) if (m) m.needsUpdate = true;
+    if (this.world) this.world.grass.geometry.instanceCount = Math.round(this.world.plantCount * q.plants);
+    this.resize();
+  }
+  // 자동 화질: 계속 느리면 한 단계 낮춘다
+  watch(raw) {
+    if (QUALITY[opt.quality] || this.mode !== 'play' || this.qName === 'low' || raw > 0.4) return;
+    this.slow = clamp(this.slow + (raw > 1 / 38 ? raw : -raw * 1.5), 0, 4);
+    if (this.slow > 3) { this.slow = 0; this.auto = this.qName === 'high' ? 'mid' : 'low'; this.setQuality(); }
+  }
+  resize() {
+    const ratio = Math.min(devicePixelRatio, this.q.ratio); this.r.setPixelRatio(ratio); this.r.setSize(innerWidth, innerHeight, false);
+    if (this.usePost) this.post.size(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio), this.q.msaa);
+    this.shared.flyMat.uniforms.px.value = ratio; this.cam.aspect = innerWidth / innerHeight; this.cam.fov = innerWidth < innerHeight ? 78 : 64; this.cam.updateProjectionMatrix();
+  }
+  draw() { this.usePost ? this.post.render(this.scene, this.cam, this.time, this.day) : this.r.render(this.scene, this.cam); }
 
   makeSky() {
     this.skyU = { a: { value: C('#000') }, b: { value: C('#000') } };
     this.sky = new THREE.Group(); this.scene.add(this.sky);
     const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 20, 12), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: this.skyU,
       vertexShader: 'varying float h; void main(){ h=normalize(position).y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: 'uniform vec3 a; uniform vec3 b; varying float h; void main(){ gl_FragColor=vec4(mix(b,a,smoothstep(0.,.55,h)),1.);\n#include <colorspace_fragment>\n}' }));
+      fragmentShader: 'uniform vec3 a; uniform vec3 b; varying float h; void main(){ gl_FragColor=vec4(mix(b,a,pow(smoothstep(-.03,.62,h),.72)),1.);\n#include <colorspace_fragment>\n}' }));
     dome.renderOrder = -2;
     const s = [], n = 420;
     for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, y = 0.08 + Math.random() * 0.9, q = Math.sqrt(1 - y * y); s.push(Math.cos(a) * q * 280, y * 280, Math.sin(a) * q * 280); }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(s, 3));
     this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xdfe4ff, size: 2, sizeAttenuation: false, transparent: true, fog: false, depthWrite: false }));
-    const sq = (c, w) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w), new THREE.MeshBasicMaterial({ color: c, fog: false, depthWrite: false })); this.sky.add(m); return m; };
-    this.sky.add(dome, this.stars);
-    this.moon = sq(0xe9ecff, 24); this.sun = sq(0xfff0b8, 34);
-    for (const m of [this.moon, this.sun]) { const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.shared.glow, color: m.material.color, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5 })); g.scale.setScalar(4 * m.geometry.parameters.width); m.add(g); }
+    const sq = (o, w) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w), new THREE.MeshBasicMaterial({ fog: false, depthWrite: false, transparent: true, ...o })); m.renderOrder = -1.5; this.sky.add(m); return m; };
+    this.sky.add(dome, this.stars); this.stars.renderOrder = -1.8;
+    this.moon = sq({ map: moonTexture(), color: C('#ffffff').multiplyScalar(1.25) }, 30); this.sun = sq({ color: C('#ffe2a0').multiplyScalar(2.2) }, 30);
+    for (const [m, c, k] of [[this.moon, 0x7f95ff, 0.42], [this.sun, 0xffa04a, 0.8]]) { const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.shared.glow, color: c, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, opacity: k })); g.scale.setScalar(150); g.renderOrder = -1.6; m.add(g); }
+    const R = rng(77); this.clouds = makeClouds(R); this.hills = makeHills(R); this.sky.add(this.clouds, ...this.hills);
   }
 
   /* ---------- 스테이지 준비 ---------- */
   load(i) {
-    if (this.world) { this.scene.remove(this.level); this.level.traverse((o) => { if (o.geometry && o.geometry.attributes.lit) o.geometry.dispose(); }); }
-    this.si = i; this.st = STAGES[i];
-    const w = this.world = buildWorld(this.st, i, this.shared); this.col = w.col;
-    this.level = new THREE.Group(); this.scene.add(this.level); this.level.add(w.group);
+    if (this.level) { this.scene.remove(this.level); this.level.traverse((o) => { if (o.userData.own) o.geometry.dispose(); }); }
+    if (!this.world || this.si !== i) { // 같은 마을이면 다시 굽지 않는다
+      if (this.world) { this.scene.remove(this.world.group); this.world.group.traverse((o) => { if (o.geometry && !o.isSprite) o.geometry.dispose(); if (o.userData.tmp) o.material.dispose(); }); }
+      this.world = buildWorld(STAGES[i], i, this.shared); this.scene.add(this.world.group); this.world.grass.geometry.instanceCount = Math.round(this.world.plantCount * this.q.plants);
+    }
+    this.si = i; this.st = STAGES[i]; const w = this.world; this.col = w.col;
+    this.level = new THREE.Group(); this.scene.add(this.level);
     this.coffin = makeCoffin(); this.coffin.g.position.copy(w.coffin); this.level.add(this.coffin.g);
     const body = makeVampire(), bat = makeBat(); this.level.add(body.g, bat.g); bat.g.visible = false;
     this.p = { pos: v3(-36, 0, -33), vel: v3(0, 0, 0), yaw: Math.PI, pitch: 0, roll: 0, r: 0.4, h: 1.75, hp: P.hp, blood: P.startBlood, ground: true, body, bat, fly: false, carry: null, feedT: 0, dashT: 0, dashCd: 0, atkCd: 0, atkT: 9, side: 1, inv: 0, walkT: 0, fall: 0 };
     this.camYaw = Math.PI; this.camPitch = -0.17; this.camD = 6; this.shake = 0; this.stop = 0;
     this.t = 0; this.fed = 0; this.open = false; this.lidT = 0; this.crossI = 0; this.hurtI = 0; this.sunI = 0; this.beat = 0; this.warned = false; this.kills = 0; this.tips = new Set();
     this.npcs = [];
-    const R = w.rand, spots = [];
+    const R = rng(900 + i * 31), spots = [];
     for (const x of NODES) for (const z of NODES) if (Math.hypot(x + 36, z + 36) > 28) spots.push([x, z]);
     const take = (f = () => true) => { const c = spots.filter(([x, z]) => f(x, z)); const s = c[Math.floor(R() * c.length)] || spots[0]; if (spots.length > 1) spots.splice(spots.indexOf(s), 1); return s; };
     // 첫 먹잇감은 묘지 가까이에
@@ -81,11 +110,11 @@ export class Game {
     const spr = (c, s, o = {}) => { const q = new THREE.Sprite(new THREE.SpriteMaterial({ color: c, fog: false, depthWrite: false, ...o })); q.scale.set(s, s, 1); m.g.add(q); return q; };
     if (kind === 'citizen') { n.mark = spr(0xff3350, 0.3, { depthTest: false, rotation: Math.PI / 4 }); n.mark.position.y = 2.5; }
     else {
-      n.mark = spr(0xffd23f, 0.34, { depthTest: false }); n.mark.position.y = 2.75; n.mark.visible = false;
+      n.mark = spr(0xffd23f, 0.32, { depthTest: false, rotation: Math.PI / 4 }); n.mark.position.y = 2.75; n.mark.visible = false;
       n.bar = spr(kind === 'hunter' ? 0xff7a3c : 0xe8f2ff, 1); n.bar.position.y = 2.45; n.bar.visible = false;
     }
-    if (kind === 'hunter') { const g = spr(0xffa040, 2.6, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.7 }); g.position.set(-0.4, 0.6, 0); }
-    if (kind === 'priest') { const g = n.halo = spr(0xcfe6ff, 4, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.8 }); g.position.set(0, 1.4, -0.65); }
+    if (kind === 'hunter') { const g = spr(0xffa040, 2.6, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.7 }); g.position.set(-0.42, 0.55, 0); g.material.opacity = 0.4; }
+    if (kind === 'priest') { const g = n.halo = spr(0xa9c8ff, 3.6, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.5 }); g.position.set(0, 1.4, -0.65); }
     this.npcs.push(n); return n;
   }
   start(i) { this.load(i); this.mode = 'play'; this.input.reset(); this.input.takeGyroLook(); this.say('관에서 깨어났습니다. 첫 먹잇감은 묘지 앞 길에 있습니다.', 4.5); }
@@ -123,11 +152,11 @@ export class Game {
     else if (this.mode === 'menu') this.menuCam();
     else if (this.mode === 'over') this.outro(dt);
     this.fx.update(this.mode === 'pause' ? 0 : dt);
-    this.r.render(this.scene, this.cam);
+    this.lights(); this.draw();
   }
   menuCam() {
     const a = this.time * 0.05 + 2.4; this.p.body.g.position.copy(this.p.pos);
-    this.cam.position.set(-6 + Math.cos(a) * 40, 19, -6 + Math.sin(a) * 40); this.cam.lookAt(-6, 4, -6); this.sky.position.copy(this.cam.position);
+    this.cam.position.set(-6 + Math.cos(a) * 34, 15, -6 + Math.sin(a) * 34); this.cam.lookAt(-6, 5, -6); this.sky.position.copy(this.cam.position);
   }
   update(dt) {
     this.t += dt; const p = this.p;
@@ -199,7 +228,7 @@ export class Game {
     const p = this.p; p.atkCd = P.clawCooldown; p.atkT = 0; p.side *= -1; sfx.slash();
     const foes = this.npcs.filter((n) => n.kind !== 'citizen' && !n.dead && n.pos.distanceTo(p.pos) < 5).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
     p.yaw = foes[0] ? yawOf(foes[0].pos.x - p.pos.x, foes[0].pos.z - p.pos.z) : p.moving ? p.yaw : this.camYaw; // 가까운 적 자동 조준
-    this.slash.visible = true; this.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); this.slash.rotation.set(-Math.PI / 2 + 0.25 * p.side, p.yaw, 0);
+    this.slash.visible = true; this.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); this.slash.rotation.set(-Math.PI / 2 + 0.22, p.yaw, 0.35 * p.side); this.slash.material.uniforms.side.value = p.side; this.slash.material.uniforms.k.value = 0;
     for (const n of foes) {
       const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z, d = Math.hypot(dx, dz);
       if (d > P.clawRange || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 1.1) continue;
@@ -306,10 +335,10 @@ export class Game {
     else {
       const saw = d < PRIEST.crossRange * 0.8 && this.sees(n, PRIEST.crossRange * 0.8, 1.2);
       if (saw) n.yaw = turnTo(n.yaw, yawOf(p.pos.x - n.pos.x, p.pos.z - n.pos.z), 1.5 * dt); else this.roam(n, PRIEST.walk, dt);
-      n.halo.material.opacity = 0.65 + Math.sin(this.time * 5) * 0.15;
+      n.halo.material.opacity = 0.45 + Math.sin(this.time * 5) * 0.15;
     }
     const lift = n.kind === 'citizen' && n.state === 'flee';
-    if (n.kind === 'priest') { const s = n.moving ? Math.sin(n.t) * 0.4 : 0; m.legL.rotation.x = s; m.legR.rotation.x = -s; }
+    if (n.kind === 'priest') { const s = n.moving ? Math.sin(n.t) * 0.4 : 0; m.legL.rotation.x = s; m.legR.rotation.x = -s; m.b.position.y = Math.abs(s) * 0.05; }
     else { swing(m, n.t, n.moving ? (lift ? 0.9 : 0.55) : 0); if (lift) m.armL.rotation.x = m.armR.rotation.x = 2.7; if (n.kind === 'hunter') m.armR.rotation.x = n.arm ?? m.armR.rotation.x; }
     if (n.bar) { n.bar.visible = n.hp < n.max; n.bar.scale.set((1.1 * n.hp) / n.max, 0.11, 1); }
     m.g.position.copy(n.pos); m.g.rotation.y = n.yaw;
@@ -317,7 +346,7 @@ export class Game {
   }
   hunter(n, d, dt) {
     const p = this.p, near = Math.abs(p.pos.y - n.pos.y) < 1.6; n.arm = undefined; n.mark.visible = n.state !== 'walk'; n.mark.material.color.set(n.state === 'windup' ? 0xff2038 : 0xffd23f);
-    n.mark.scale.setScalar(n.state === 'windup' ? 0.7 : 0.34);
+    n.mark.scale.setScalar(n.state === 'windup' ? 0.5 : 0.32);
     const sight = p.fly ? 11 : this.inLight(p.pos) ? H.sightLit : H.sight;
     if (n.state === 'walk') { this.roam(n, H.walk, dt); if (this.sees(n, sight, 1.0)) this.alert(n); return; }
     if (n.state === 'chase') {
@@ -370,19 +399,33 @@ export class Game {
   coffinCheck(dt) {
     const c = this.world.coffin, p = this.p, d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
     this.lidT = clamp(this.lidT + (this.open ? dt : -dt), 0, 1); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3;
-    this.coffin.beam.material.opacity = 0.22 + Math.sin(this.time * 3) * 0.08;
+    this.coffin.beam.material.uniforms.time.value = this.time;
     if (this.open && d < 2.4 && p.pos.y < 3 && !p.carry) this.finish(true);
     else if (!this.open && d < 2.6 && this.t > 5) this.tip('shut', `관은 ${FEED.goal}명을 흡혈해야 열립니다.`, 3);
   }
 
   updateSky() {
     const k = clamp(this.t / this.st.night, 0, 1); let i = 0; while (i < SKY.length - 2 && k > SKY[i + 1][0]) i++;
-    const a = SKY[i], b = SKY[i + 1], f = clamp((k - a[0]) / (b[0] - a[0]), 0, 1), u = this.shared.blockMat.uniforms;
-    this.skyU.a.value.lerpColors(a[1], b[1], f); this.skyU.b.value.lerpColors(a[2], b[2], f); u.sky.value.lerpColors(a[3], b[3], f).multiplyScalar(1.15); u.fogC.value.copy(this.skyU.b.value); this.scene.fog.color.copy(this.skyU.b.value);
-    const day = clamp((k - 0.85) / 0.15, 0, 1); this.stars.material.opacity = 1 - day; this.hemi.intensity = 2.2 + day * 1.2; this.sunL.color.setRGB(0.8 + day * 0.2, 0.84, 1 - day * 0.4);
-    const el = lerp(-0.12, 0.42, day) + Math.max(0, this.t - this.st.night) * 0.006; this.sunDir = v3(Math.cos(el) * 0.92, Math.sin(el), -Math.cos(el) * 0.39).normalize();
-    this.sun.position.copy(this.sunDir).multiplyScalar(260); this.sun.visible = day > 0; const me = lerp(0.95, 0.1, k); this.moon.position.set(-Math.cos(me) * 0.6, Math.sin(me), Math.cos(me) * 0.8).multiplyScalar(260);
+    const a = SKY[i], b = SKY[i + 1], f = clamp((k - a[0]) / (b[0] - a[0]), 0, 1), u = this.shared.blockMat.uniforms, pu = this.shared.plantMat.uniforms;
+    const top = this.skyU.a.value.lerpColors(a[1], b[1], f), low = this.skyU.b.value.lerpColors(a[2], b[2], f); u.sky.value.lerpColors(a[3], b[3], f);
+    const day = this.day = clamp((k - 0.85) / 0.15, 0, 1), mk = clamp((0.92 - k) / 0.08, 0, 1), sk = clamp((k - 0.93) / 0.07, 0, 1);
+    u.moonC.value.copy(MOONLIGHT).multiplyScalar(1.15 * mk); u.sunC.value.copy(SUNLIGHT).multiplyScalar(2.1 * sk); u.fogC.value.copy(low).multiplyScalar(0.8); this.scene.fog.color.copy(u.fogC.value);
+    const lit = sk > 0 ? SUN_DIR : MOON_DIR; u.inD.value.copy(lit); u.inC.value.copy(sk > 0 ? SUNLIGHT : MOONLIGHT).multiplyScalar(sk > 0 ? sk : mk * 0.8); this.lit = lit;
+    for (const c of ['sky', 'moonC', 'sunC', 'fogC']) pu[c].value.copy(u[c].value);
+    this.stars.material.opacity = 1 - day; this.hemi.color.copy(u.sky.value).lerp(MOONLIGHT, 0.25 * (1 - day)); this.hemi.intensity = 2.5; this.sunL.color.copy(sk > 0 ? SUNLIGHT : MOONLIGHT); this.sunL.intensity = 0.001 + (sk > 0 ? sk * 4 : mk * 2.6); rim.value.copy(MOONLIGHT).lerp(SUNLIGHT, day);
+    this.shared.flyMat.uniforms.k.value = 1 - day; this.shared.mistMat.color.copy(low).lerp(MOONLIGHT, 0.45 * (1 - day)); this.shared.halo.opacity = 0.34 * (1 - day * 0.7);
+    this.clouds.material.color.copy(low).lerp(MOONLIGHT, 0.16 * (1 - day)).multiplyScalar(1.15); this.hills[0].material.color.copy(low).lerp(top, 0.3).multiplyScalar(0.72); this.hills[1].material.color.copy(low).lerp(top, 0.35).multiplyScalar(0.46);
+    const el = lerp(-0.12, 0.42, day) + Math.max(0, this.t - this.st.night) * 0.004; this.sunDir = v3(Math.cos(el) * 0.92, Math.sin(el), -Math.cos(el) * 0.39).normalize();
+    this.sun.position.copy(this.sunDir).multiplyScalar(260); this.sun.visible = day > 0; this.moon.position.copy(MOON_DIR).multiplyScalar(260); this.moon.position.y -= k * k * 190; this.moon.material.opacity = 1 - day * 0.8;
     for (const m of [this.sun, this.moon]) m.lookAt(this.sky.position);
+  }
+  // 움직이는 빛: 그림자 범위와 가까운 가로등이 주인공을 따라온다
+  lights() {
+    const p = this.p, t = this.time, L = this.sunL, step = 34 / 1024; let best = null, bd = 11;
+    L.target.position.set(Math.round(p.pos.x / step) * step, p.pos.y, Math.round(p.pos.z / step) * step); L.position.copy(L.target.position).addScaledVector(this.lit, 45);
+    for (const q of this.world.lamps) { const d = Math.hypot(q.x - p.pos.x, q.z - p.pos.z); if (d < bd) { bd = d; best = q; } }
+    if (best) this.lampL.position.set(best.x, best.y - 0.4, best.z); this.lampL.intensity = best ? 13 * (1 - bd / 11) * (0.95 + 0.05 * Math.sin(t * 9)) : 0;
+    this.shared.blockMat.uniforms.time.value = this.shared.plantMat.uniforms.time.value = this.shared.flyMat.uniforms.time.value = t; this.shared.plantMat.uniforms.who.value.copy(p.pos); this.clouds.rotation.y = t * 0.004; animateWorld(this.world, t, this.shared.blockMat.uniforms.fogC.value);
   }
 
   /* ---------- 카메라, 자세, 화면 ---------- */
@@ -402,13 +445,14 @@ export class Game {
     } else {
       b.g.position.copy(p.pos); b.g.rotation.y = p.yaw; swing(b, p.walkT, p.moving && p.ground ? 0.75 : 0);
       if (!p.ground) { b.armL.rotation.z = -0.5; b.armR.rotation.z = 0.5; } else b.armL.rotation.z = b.armR.rotation.z = 0;
-      if (p.atkT < 0.22) (p.side > 0 ? b.armR : b.armL).rotation.x = 2.3 - (p.atkT / 0.22) * 2;
-      if (p.carry) b.armL.rotation.x = b.armR.rotation.x = 1.45;
+      if (p.atkT < 0.22) { const a = p.side > 0 ? b.armR : b.armL; a.rotation.x = 2.4 - (p.atkT / 0.22) * 2; a.low.rotation.x = 0.1; b.b.rotation.y = p.side * (0.45 - (p.atkT / 0.22) * 0.9); }
+      if (p.carry) { b.armL.rotation.x = b.armR.rotation.x = 1.3; b.armL.low.rotation.x = b.armR.low.rotation.x = 0.3; }
       b.head.rotation.x = p.feedT > 0 ? -0.35 + Math.sin(this.time * 9) * 0.08 : 0;
-      b.b.rotation.x = p.dashT > 0 ? -0.35 : 0; b.cape.rotation.x = lerp(b.cape.rotation.x, p.dashT > 0 ? 1.2 : !p.ground ? 1 : p.moving ? 0.5 + Math.sin(this.time * 9) * 0.07 : 0.07, 1 - Math.exp(-9 * dt));
+      b.cape.low.rotation.x = b.cape.rotation.x * 0.55 + (p.moving ? Math.sin(this.time * 11 - 1) * 0.12 : Math.sin(this.time * 1.7) * 0.04);
+      b.b.rotation.x = p.dashT > 0 ? -0.35 : p.moving && p.ground ? -0.09 : 0; if (!p.ground) { b.legL.rotation.x = 0.5; b.legL.low.rotation.x = -0.9; b.legR.rotation.x = -0.15; b.legR.low.rotation.x = -0.5; } b.cape.rotation.x = lerp(b.cape.rotation.x, p.dashT > 0 ? 1.2 : !p.ground ? 1 : p.moving ? 0.5 + Math.sin(this.time * 9) * 0.07 : 0.07, 1 - Math.exp(-9 * dt));
       b.g.visible = b.g.visible && !(p.inv > 0 && p.dashT <= 0 && Math.sin(this.time * 45) > 0.3);
     }
-    if (this.slash.visible) { const k = p.atkT / 0.16; this.slash.material.opacity = 1 - k; this.slash.scale.setScalar(0.85 + k * 0.4); if (k >= 1) this.slash.visible = false; }
+    if (this.slash.visible) { const k = p.atkT / 0.24; this.slash.material.uniforms.k.value = k; this.slash.scale.setScalar(0.95 + k * 0.2); if (k >= 1) this.slash.visible = false; }
   }
   hud() {
     const p = this.p, w = this.world.coffin, c = v3(w.x, 1.6, w.z), d = Math.hypot(w.x - p.pos.x, w.z - p.pos.z), v = c.clone().applyMatrix4(this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert()), q = c.project(this.cam);
