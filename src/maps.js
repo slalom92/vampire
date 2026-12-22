@@ -30,6 +30,8 @@ export const MAPS = [
     '..0000.'] },
 ];
 export const THEMES = {
+  autumn: { grass: ['#8a7a45', '#7c6a3c'], cliff: '#84705f', wall: 4, wallC: '#85776f', base: '#4a4128', hill: '#5e5136', trees: ['#c4682e', '#d39a3c', '#a84a30', '#b98038'], plants: 0.8 },
+  canyon: { grass: ['#c08a5c', '#b27c50'], cliff: '#a5614a', wall: 4, wallC: '#a8765c', base: '#7a4a38', hill: '#9a5a44', trees: ['#8a8a4a', '#7a7c46'], bare: 0.55, plants: 0.25, crates: 0.7 },
   village: { grass: ['#557a45', '#4c6f41'], cliff: '#7d7488', wall: 5, wallC: '#7a7686', base: '#33482f', hill: '#4a5b42', plants: 1 },
   harbor: { grass: ['#8a7a5c', '#7d6f55'], cliff: '#8a7566', wall: 1.1, wallC: '#8f8478', base: '#22506e', sea: true, plants: 0.3, crates: 0.9 },
   snow: { grass: ['#d3dcec', '#c3cee2'], cliff: '#6f7a94', wall: 3.2, wallC: '#8790a8', base: '#a9b6cf', hill: '#8b97b3', roof: '#e3eaf6', leaf: '#dfe8f5', plants: 0.16, snow: true },

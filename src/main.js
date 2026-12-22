@@ -2,8 +2,8 @@ import './style.css';
 import './backup-minigame/duel.css';
 import { Game } from './game.js';
 import { Input, opt, saveOpt } from './input.js';
-import { STAGES, MATES, MINI, USE_MINIGAME } from './config.js';
-import { MAPS } from './maps.js';
+import { MATES, MINI, USE_MINIGAME } from './config.js';
+import { stageInfo, mapOf } from './stages.js';
 import { hero } from './hunt.js';
 import { battle, practice, versus, IDS, enabled, _cur } from './backup-minigame/duel.js';
 import { unlock } from './audio.js';
@@ -23,7 +23,7 @@ const ui = {
     set($('#orb'), 'left', (s.k * 100).toFixed(1) + '%'); set($('#orb'), 'background', s.k > 0.9 ? '#ffd58a' : '#e9ecff');
     const m = Math.max(0, Math.ceil(s.left)), tm = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
     set($('#obj'), 'text', s.left <= 0 ? '햇빛을 피해 관으로!' : s.open ? `관으로 복귀 · 일출까지 ${tm}` : `시민 흡혈 ${s.fed}/${s.goal} · 일출까지 ${tm}`);
-    if (s.hunt) set($('#obj'), 'text', `부하 ${s.fed}/${s.goal} 또는 뱀파이어 처치 · 일출까지 ${tm}`);
+    if (s.hunt) set($('#obj'), 'text', `부하 ${s.fed}/${s.goal} 또는 뱀파이어 ${s.lordN}/${s.lordG} · 일출까지 ${tm}`);
     $('#hud').classList.toggle('fly', s.fly); $('#hud').classList.toggle('hunt', !!s.hunt);
     const f = $('#b-feed'); set(f, 'text', s.carry ? '흡혈' : '납치'); f.classList.toggle('ready', s.target || (s.carry && !s.fly)); f.classList.toggle('off', !s.target && !s.carry);
     set($('#b-bat s'), 'transform', `scaleY(${s.blood.toFixed(2)})`); set($('#b-bat span'), 'text', s.fly ? '해제' : '박쥐'); $('#b-bat').classList.toggle('full', s.blood >= 0.995 || s.fly); $('#b-dash').classList.toggle('off', !s.dash && !s.fly); set($('#b-jump'), 'text', s.fly ? '상승' : '점프'); set($('#b-dash'), 'text', s.fly ? '하강' : '대시');
@@ -46,22 +46,24 @@ const ui = {
   },
   end(r) {
     show('#hud', false); show('#end', true);
-    $('#endT').textContent = r.win ? (r.last ? '모든 밤을 살아남았습니다' : r.hunt ? '사냥을 마쳤습니다' : '무사히 관에 들었습니다') : '밤이 끝났습니다';
-    $('#endP').textContent = r.win ? `${r.score.toLocaleString()}점` : r.why;
+    $('#endT').textContent = r.win ? (r.hunt ? '사냥을 마쳤습니다' : '무사히 관에 들었습니다') : '밤이 끝났습니다';
+    $('#endP').textContent = r.win ? `스테이지 ${r.stage + 1} 완료 · ${r.score.toLocaleString()}점` : r.why;
     $('#endS').innerHTML = (r.rows || [['흡혈', `${r.fed}명`], ['쓰러뜨린 적', `${r.kills}명`], ['남은 체력', r.hp], ['일출까지', `${Math.ceil(r.left)}초`]]).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
-    if (r.win && !r.last) { opt[lockKey()] = Math.max(opt[lockKey()] || 0, stage + 1); saveOpt(); }
-    next = r.win && !r.last ? stage + 1 : stage; $('#again').textContent = r.win && !r.last ? '다음 밤으로' : '다시 도전';
+    if (r.win) { opt[lockKey()] = Math.max(opt[lockKey()] || 0, stage + 1); saveOpt(); }
+    next = r.win ? stage + 1 : stage; $('#again').textContent = r.win ? `스테이지 ${stage + 2}로` : '다시 도전';
   },
 };
 
 const game = new Game($('#cv'), input, ui);
 let side = opt.side === 'hunter' ? 'hunter' : 'vampire', next = 0;
-const lockKey = () => (side === 'hunter' ? 'unlockedH' : 'unlocked'), open = () => Math.min(opt[lockKey()] || 0, STAGES.length - 1);
+const lockKey = () => (side === 'hunter' ? 'unlockedH' : 'unlocked'), open = () => opt[lockKey()] || 0;
 let stage = open();
 
+let mapT = 0; // 화살표를 연달아 누를 때는 마지막 맵만 만든다
 function drawStages() {
-  $('#stages').innerHTML = STAGES.map((s, i) => `<button data-i="${i}" aria-pressed="${i === stage}" ${i > open() ? 'disabled style="opacity:.4"' : ''}>${i + 1}. ${MAPS[i].name}</button>`).join('');
-  $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = +b.dataset.i; drawStages(); building(() => game.load(stage, 'vampire')); }));
+  const st = stageInfo(stage), h = side === 'hunter', t = `${Math.floor(st.night / 60)}:${String(st.night % 60).padStart(2, '0')}`;
+  $('#stages').innerHTML = `<button data-d="-1" aria-label="이전 스테이지" ${stage ? '' : 'disabled'}>◀</button><div><strong>${stage + 1}. ${mapOf(stage).name}</strong><span>${h ? `부하 ${st.goal}명 또는 뱀파이어 ${st.lords}명 사냥` : `시민 ${st.goal}명 흡혈 · 사냥꾼 ${st.hunters}명`} · 밤 ${t}</span></div><button data-d="1" aria-label="다음 스테이지" ${stage < open() ? '' : 'disabled'}>▶</button>`;
+  $('#stages').querySelectorAll('button').forEach((b) => (b.onclick = () => { stage = Math.max(0, Math.min(open(), stage + +b.dataset.d)); drawStages(); clearTimeout(mapT); mapT = setTimeout(() => building(() => game.load(stage, 'vampire')), 400); }));
 }
 const HOW = {
   vampire: touch ? [['왼쪽 화면', '이동'], ['오른쪽 화면', '시점 회전, 두 손가락으로 확대·축소'], ['걸을 때 자이로', '폰을 돌리면 시선도 돌아감'], ['박쥐일 때 자이로', '앞뒤로 기울여 이동, 좌우로 회전']]
@@ -70,7 +72,7 @@ const HOW = {
 };
 function drawSide() {
   document.querySelectorAll('[data-side]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.side === side));
-  $('#lead').textContent = side === 'hunter' ? '해가 뜨기 전에 부하 셋을 사냥하거나, 뱀파이어를 쓰러뜨리세요.' : '세 명의 피를 마시고, 해가 뜨기 전에 관으로 돌아가세요.';
+  $('#lead').textContent = side === 'hunter' ? '해가 뜨기 전에 부하들을 사냥하거나, 뱀파이어를 쓰러뜨리세요.' : '시민의 피를 마시고, 해가 뜨기 전에 관으로 돌아가세요.';
   $('#howto').innerHTML = HOW[side].map(([a, b]) => `<div><b>${a}</b> ${b}</div>`).join('');
   show('#hero', side === 'hunter'); const h = hero(); document.querySelectorAll('[data-w]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.w === h.weapon));
   $('#roster').textContent = `레벨 ${h.level} · 동료 ${h.mates.length ? h.mates.map((m) => `${m.name}(${MATES[m.attr].name})`).join(', ') : '없음'}${h.fallen.length ? ` · 전사 ${h.fallen.map((m) => m.name).join(', ')}` : ''}`; drawStages();
@@ -86,7 +88,7 @@ document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input',
 
 // 마을의 그림자를 굽는 동안 안내를 띄운다
 function building(f) { if (game.si === stage) return f(); show('#build', true); setTimeout(() => { f(); show('#build', false); }, 40); }
-function begin(i) { stage = i; building(() => { for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); setHud(); game.start(i, side); }); }
+function begin(i) { clearTimeout(mapT); stage = i; building(() => { for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); setHud(); game.start(i, side); }); }
 function setHud() { const h = side === 'hunter'; for (const q of ['#lit', '#lv', '#b-cross']) show(q, h); show('#aim', h && hero().weapon === 'gun'); $('#blN').textContent = h ? '기름' : '혈액'; $('#mates').innerHTML = ''; $('#mates')._html = ''; $('#b-attack')._text = null; $('#b-attack').textContent = '할퀴기'; }
 function toMenu() { for (const s of ['#end', '#pause', '#hud']) show(s, false); show('#title', true); stage = Math.min(stage, open()); game.load(stage, 'vampire'); game.mode = 'menu'; drawSide(); }
 function pause(on) { if (on && game.mode !== 'play') return; if (!on && game.mode !== 'pause') return; game.mode = on ? 'pause' : 'play'; show('#pause', on); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } }

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BlockMesh, seg } from './blocks.js';
 import { T } from './textures.js';
 import { rng, hash } from './util.js';
-import { MAPS, THEMES, STEP } from './maps.js';
+import { THEMES, STEP } from './maps.js';
+import { mapOf } from './stages.js';
 
 
 /* ---------- 충돌 ---------- */
@@ -72,7 +73,7 @@ export class Colliders {
 /* ---------- 마을 ---------- */
 export function buildWorld(stage, stageIndex, shared) {
   const R = rng(101 + stageIndex * 37), D = rng(555 + stageIndex); // R: 배치, D: 장식
-  const map = MAPS[stageIndex], th = THEMES[map.theme], at = (i, j) => { const c = map.rows[j]?.[i]; return !c || c === '.' ? null : c === '~' ? 0 : +c * STEP; }, wet = (i, j) => map.rows[j]?.[i] === '~';
+  const map = mapOf(stageIndex), th = THEMES[map.theme], at = (i, j) => { const c = map.rows[j]?.[i]; return !c || c === '.' ? null : c === '~' ? 0 : +c * STEP; }, wet = (i, j) => map.rows[j]?.[i] === '~';
   const idx = (v) => Math.round(v / 24) + 3, h = (x, z) => at(idx(x), idx(z)), P = (i) => (i - 3) * 24;
   const nodes = [], all = []; for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) if (at(i, j) !== null) { all.push([P(i), P(j)]); if (!wet(i, j)) nodes.push([P(i), P(j)]); }
   const mid = ([i, j]) => [P(i) + 12, P(j) + 12], [gx, gz] = mid(map.grave), [hx, hz] = mid(map.church), gy = h(gx - 5, gz - 5);
@@ -119,7 +120,7 @@ export function buildWorld(stage, stageIndex, shared) {
   if (th.hill) for (let j = -1; j < 8; j++) for (let i = -1; i < 8; i++) {
     if (at(i, j) !== null) continue; let n = 0, near = 0; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const q = at(i + a, j + b); if (q !== null) { n++; near = Math.max(near, q); } } if (!n) continue;
     const x = P(i), z = P(j), y = near + 2 + hash(i, j, 3) * 4; m.box(x - 12, 0, z - 12, x + 12, y, z + 12, th.hill, { tex: T.DIRT, cell: 3, vary: 0.16, top: th.grass[1], topTex: th.snow ? T.NOISE : T.GRASS });
-    for (let k = 0; k < 4; k++) { const a = x - 8 + D() * 16, b = z - 8 + D() * 16, t = 6 + D() * 6; m.box(a - 0.5, y, b - 0.5, a + 0.5, y + 2.5, b + 0.5, '#4a3a30', { tex: T.BARK, cell: 3 }); for (let q = 0; q < 3; q++) { const w = 2.6 - q * 0.8; m.box(a - w, y + 1.8 + (t * q) / 3, b - w, a + w, y + 1.8 + (t * (q + 1)) / 3, b + w, th.snow ? '#4a6472' : '#2f4c36', { tex: T.LEAF, cell: 2.5, vary: 0.12, top: th.leaf }); } }
+    for (let k = 0; k < 4; k++) { const a = x - 8 + D() * 16, b = z - 8 + D() * 16, t = 6 + D() * 6; m.box(a - 0.5, y, b - 0.5, a + 0.5, y + 2.5, b + 0.5, '#4a3a30', { tex: T.BARK, cell: 3 }); for (let q = 0; q < 3; q++) { const w = 2.6 - q * 0.8; m.box(a - w, y + 1.8 + (t * q) / 3, b - w, a + w, y + 1.8 + (t * (q + 1)) / 3, b + w, th.snow ? '#4a6472' : th.trees ? th.trees[(k + i + 9) % th.trees.length] : '#2f4c36', { tex: T.LEAF, cell: 2.5, vary: 0.12, top: th.leaf }); } }
   }
 
   const tree = (x, z, dead) => {
@@ -129,7 +130,7 @@ export function buildWorld(stage, stageIndex, shared) {
     if (dead) {
       m.box(x + 0.9, h, z + 0.3, x + 2.7, h + 0.4, z + 0.7, '#6a5f5c', bark); m.box(x + 2.3, h + 0.4, z + 0.35, x + 2.6, h + 1.7, z + 0.65, '#6a5f5c', bark); m.box(x - 1.6, h + 1, z + 0.3, x + 0.1, h + 1.4, z + 0.7, '#6a5f5c', bark); m.box(x - 1.6, h + 1.4, z + 0.35, x - 1.3, h + 2.7, z + 0.65, '#6a5f5c', bark); m.box(x + 0.35, h + 0.5, z - 1.3, x + 0.65, h + 0.8, z + 0.1, '#6a5f5c', bark); return;
     }
-    const L = (o) => ({ tex: T.LEAF, vary: 0.13, top: th.leaf, ...o }), g = th.snow ? '#6f8a92' : D() < 0.25 ? '#8a7a3a' : D() < 0.5 ? '#4f7d46' : '#457049';
+    const L = (o) => ({ tex: T.LEAF, vary: 0.13, top: th.leaf, ...o }), g = th.trees ? th.trees[Math.floor(D() * th.trees.length)] : th.snow ? '#6f8a92' : D() < 0.25 ? '#8a7a3a' : D() < 0.5 ? '#4f7d46' : '#457049';
     solid(x - 1, h, z - 1, x + 2, h + 2, z + 2, g, L());
     m.box(x - 1.6, h + 0.4, z - 0.4, x - 1, h + 1.6, z + 1.4, g, L()); m.box(x + 2, h + 0.3, z - 0.6, x + 2.6, h + 1.5, z + 1.2, g, L()); m.box(x - 0.5, h + 0.3, z + 2, x + 1.4, h + 1.7, z + 2.6, g, L()); m.box(x - 0.3, h + 0.4, z - 1.6, x + 1.5, h + 1.6, z - 1, g, L());
     m.box(x - 0.4, h + 2, z - 0.4, x + 1.4, h + 3, z + 1.4, g, L());
@@ -233,7 +234,7 @@ export function buildWorld(stage, stageIndex, shared) {
     // 높이가 갈리는 블록: 구역마다 제 높이에 작은 집이나 나무, 상자를 놓는다
     for (const [a, b, y, w] of q) {
       if (y === null || w) continue; by = y; const sx = a ? 1 : -1, sz = b ? 1 : -1, open = at(i + 1 - a, j + b) !== null && at(i + a, j + 1 - b) !== null, cx = x + sx * 4.6, cz = z + sz * 4.6;
-      if (open && R() < 0.62) house(cx, cz, 5.5, 5.5); else { tree(x + sx * 6.2 - 0.5, z + sz * 6.2 - 0.5, th.snow && D() < 0.3); if (open && D() < (th.crates || 0.4)) { crate(x + sx * 2.2, z + sz * 2.4, 1.1); crate(x + sx * 3.6, z + sz * 1.9); barrel(x + sx * 2, z + sz * 4.2); } }
+      if (open && R() < 0.62) house(cx, cz, 5.5, 5.5); else { tree(x + sx * 6.2 - 0.5, z + sz * 6.2 - 0.5, (th.snow && D() < 0.3) || D() < (th.bare || 0)); if (open && D() < (th.crates || 0.4)) { crate(x + sx * 2.2, z + sz * 2.4, 1.1); crate(x + sx * 3.6, z + sz * 1.9); barrel(x + sx * 2, z + sz * 4.2); } }
     }
   }
   by = 0;
