@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "galmuri": "2.40.3",
+    "peerjs": "^1.5.5",
     "three": "0.188.0"
   },
   "devDependencies": {

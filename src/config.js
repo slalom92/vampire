@@ -67,3 +67,16 @@ export const DUEL = {
   dark: 1.25, lit: 0.85,             // 목표 배율: 불리한 자리, 유리한 자리
   first: 0.85, weak: 0.12, level: 0.03, silver: 0.9, wind: 1.15, holy: 0.5, // 선제공격, 약화 1단계당, 레벨당, 은 동료, 바람 동료(시간), 신성 동료(피해)
 };
+
+/* ---------- 온라인 1:1 대전 ---------- */
+export const VS = {
+  goal: 5, night: 240, citizens: 14,        // 뱀파이어의 흡혈 목표, 밤 길이(초), 시민 수
+  hunterHp: 125, claw: 15, stake: 0.72, gun: 0.6, // 사냥꾼 체력, 할퀴기 피해, 쇠말뚝·총 피해 배율(1인용 대비)
+  inv: 0.45, respawn: 9,                     // 맞은 뒤 무적, 사냥꾼이 쓰러진 뒤 다시 나타나기까지(초)
+  trace: 10, garlic: [10, 2.2], cross: [28, 0.8], // 사냥꾼에게 흔적이 갱신되는 간격, 함정의 [피해, 멈춤 시간]
+  thralls: 6,                                // 동시에 돌아다니는 부하 수
+  rate: 15,                                  // 초당 위치 전송 횟수
+};
+// 연결 설정. 다른 통신망끼리 연결이 잘 안 되면 여기에 직접 만든 TURN 서버를 넣는다.
+// 예: { urls: 'turn:내서버:3478', username: '...', credential: '...' }
+export const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];

@@ -7,6 +7,7 @@ import { stageInfo, mapOf } from './stages.js';
 import { hero } from './hunt.js';
 import { battle, practice, versus, IDS, enabled, _cur } from './backup-minigame/duel.js';
 import { unlock } from './audio.js';
+import { lobbyInit, lobbyOpen, rematch, leave } from './lobby.js';
 
 const $ = (s) => document.querySelector(s), show = (s, v) => { $(s).hidden = !v; };
 const set = (el, k, v) => { if (el['_' + k] !== v) { el['_' + k] = v; if (k === 'text') el.textContent = v; else if (k === 'html') el.innerHTML = v; else el.style[k] = v; } };
@@ -23,7 +24,8 @@ const ui = {
     set($('#orb'), 'left', (s.k * 100).toFixed(1) + '%'); set($('#orb'), 'background', s.k > 0.9 ? '#ffd58a' : '#e9ecff');
     const m = Math.max(0, Math.ceil(s.left)), tm = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
     set($('#obj'), 'text', s.left <= 0 ? '햇빛을 피해 관으로!' : s.open ? `관으로 복귀 · 일출까지 ${tm}` : `시민 흡혈 ${s.fed}/${s.goal} · 일출까지 ${tm}`);
-    if (s.hunt) set($('#obj'), 'text', `부하 ${s.fed}/${s.goal} 또는 뱀파이어 ${s.lordN}/${s.lordG} · 일출까지 ${tm}`);
+    if (s.text) set($('#obj'), 'text', s.text);
+    else if (s.hunt) set($('#obj'), 'text', `부하 ${s.fed}/${s.goal} 또는 뱀파이어 ${s.lordN}/${s.lordG} · 일출까지 ${tm}`);
     $('#hud').classList.toggle('fly', s.fly); $('#hud').classList.toggle('hunt', !!s.hunt);
     const f = $('#b-feed'); set(f, 'text', s.carry ? '흡혈' : '납치'); f.classList.toggle('ready', s.target || (s.carry && !s.fly)); f.classList.toggle('off', !s.target && !s.carry);
     set($('#b-bat s'), 'transform', `scaleY(${s.blood.toFixed(2)})`); set($('#b-bat span'), 'text', s.fly ? '해제' : '박쥐'); $('#b-bat').classList.toggle('full', s.blood >= 0.995 || s.fly); $('#b-dash').classList.toggle('off', !s.dash && !s.fly); set($('#b-jump'), 'text', s.fly ? '상승' : '점프'); set($('#b-dash'), 'text', s.fly ? '하강' : '대시');
@@ -35,7 +37,7 @@ const ui = {
     }
     set($('#feedbar'), 'visibility', s.feed > 0 ? 'visible' : 'hidden'); set($('#feedbar i'), 'transform', `scaleX(${Math.min(1, s.feed).toFixed(2)})`);
     set($('#fx-cross'), 'opacity', s.cross.toFixed(2)); set($('#fx-hurt'), 'opacity', Math.max(s.hurt, s.hp < 0.3 ? 0.45 : 0).toFixed(2)); set($('#fx-sun'), 'opacity', s.sun.toFixed(2));
-    const k = $('#mark'); set(k, 'visibility', s.inside ? 'hidden' : 'visible'); set(k, 'transform', `translate(${(s.mx * innerWidth).toFixed(0)}px,${(s.my * innerHeight).toFixed(0)}px) translate(-50%,-50%)`); k.classList.toggle('open', s.open || !!s.reveal || !!s.scream || !!s.lord); set($('#mark span'), 'text', s.hunt ? `${s.scream ? '비명' : s.lord ? '뱀파이어 흔적' : '부하 흔적'} ${s.dist}m` : `관 ${s.dist}m`);
+    const k = $('#mark'); set(k, 'visibility', s.inside ? 'hidden' : 'visible'); set(k, 'transform', `translate(${(s.mx * innerWidth).toFixed(0)}px,${(s.my * innerHeight).toFixed(0)}px) translate(-50%,-50%)`); k.classList.toggle('open', s.open || !!s.reveal || !!s.scream || !!s.lord); set($('#mark span'), 'text', s.hunt ? `${s.coffin ? '관' : s.scream ? '비명' : s.lord ? '뱀파이어 흔적' : '부하 흔적'} ${s.dist}m` : `관 ${s.dist}m`);
   },
   duel(o, done) { show('#hud', false); input.reset(); input.releaseStick(); battle(o, (w) => { show('#hud', true); input.reset(); input.takeGyroLook(); done(w); }); },
   pick(h) {
@@ -46,6 +48,7 @@ const ui = {
   },
   end(r) {
     show('#hud', false); show('#end', true);
+    if (r.vs) { $('#endT').textContent = r.win ? '승리' : '패배'; $('#endP').textContent = r.why || (r.win ? '무사히 관에 들었습니다.' : ''); $('#endS').innerHTML = r.rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(''); $('#again').textContent = r.left ? '대기실로' : '진영 바꿔 한 판 더'; return; }
     $('#endT').textContent = r.win ? (r.hunt ? '사냥을 마쳤습니다' : '무사히 관에 들었습니다') : '밤이 끝났습니다';
     $('#endP').textContent = r.win ? `스테이지 ${r.stage + 1} 완료 · ${r.score.toLocaleString()}점` : r.why;
     $('#endS').innerHTML = (r.rows || [['흡혈', `${r.fed}명`], ['쓰러뜨린 적', `${r.kills}명`], ['남은 체력', r.hp], ['일출까지', `${Math.ceil(r.left)}초`]]).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
@@ -57,7 +60,7 @@ const ui = {
 const game = new Game($('#cv'), input, ui);
 let side = opt.side === 'hunter' ? 'hunter' : 'vampire', next = 0;
 const lockKey = () => (side === 'hunter' ? 'unlockedH' : 'unlocked'), open = () => opt[lockKey()] || 0;
-let stage = open();
+let stage = open(), online = null; // online: 진행 중인 온라인 대전
 
 let mapT = 0; // 화살표를 연달아 누를 때는 마지막 맵만 만든다
 function drawStages() {
@@ -89,9 +92,9 @@ document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input',
 // 마을의 그림자를 굽는 동안 안내를 띄운다
 function building(f) { if (game.si === stage) return f(); show('#build', true); setTimeout(() => { f(); show('#build', false); }, 40); }
 function begin(i) { clearTimeout(mapT); stage = i; building(() => { for (const s of ['#title', '#end', '#pause']) show(s, false); show('#hud', true); setHud(); game.start(i, side); }); }
-function setHud() { const h = side === 'hunter'; for (const q of ['#lit', '#lv', '#b-cross']) show(q, h); show('#aim', h && hero().weapon === 'gun'); $('#blN').textContent = h ? '기름' : '혈액'; $('#mates').innerHTML = ''; $('#mates')._html = ''; $('#b-attack')._text = null; $('#b-attack').textContent = '할퀴기'; }
+function setHud() { const h = side === 'hunter', w = online ? online.myWeapon : hero().weapon; for (const q of ['#lit', '#lv', '#b-cross']) show(q, h && !(online && q === '#lv')); show('#aim', h && w === 'gun'); $('#blN').textContent = h ? '기름' : '혈액'; $('#mates').innerHTML = ''; $('#mates')._html = ''; $('#b-attack')._text = null; $('#b-attack').textContent = '할퀴기'; }
 function toMenu() { for (const s of ['#end', '#pause', '#hud']) show(s, false); show('#title', true); stage = Math.min(stage, open()); game.load(stage, 'vampire'); game.mode = 'menu'; drawSide(); }
-function pause(on) { if (on && game.mode !== 'play') return; if (!on && game.mode !== 'pause') return; game.mode = on ? 'pause' : 'play'; show('#pause', on); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } }
+function pause(on) { if (online) { show('#pause', on && game.mode === 'play'); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } return; } if (on && game.mode !== 'play') return; if (!on && game.mode !== 'pause') return; game.mode = on ? 'pause' : 'play'; show('#pause', on); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } }
 
 // 미니게임 연습과 2인 대전
 let arcLv = 0;
@@ -107,18 +110,20 @@ show('#arcB', USE_MINIGAME);
 $('#arcB').onclick = () => { show('#title', false); show('#arcade', true); drawArcade(); };
 $('#arcBack').onclick = () => { show('#arcade', false); show('#title', true); };
 
-$('#play').onclick = async () => {
-  unlock();
-  const g = opt.gyro ? input.enableGyro() : null; // 권한 요청은 터치 직후에 가장 먼저
-  await g; // 허락 창이 전체 화면에 가려지지 않도록 먼저 기다린다
+// 소리, 자이로, 전체 화면은 터치 직후에만 허락받을 수 있다
+async function arm() {
+  unlock(); const g = opt.gyro ? input.enableGyro() : null; await g; // 허락 창이 전체 화면에 가려지지 않도록 먼저 기다린다
   if (touch) { try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { /* iOS 등 미지원 */ } }
-  begin(stage);
-  if (touch && opt.gyro) setTimeout(() => { if (!input.gyroOk && game.mode === 'play') ui.toast('자이로 신호가 없어 터치로 조작합니다.', 3); }, 5500);
-};
-$('#again').onclick = () => begin(next);
-$('#home').onclick = $('#quit').onclick = toMenu;
-$('#resume').onclick = () => pause(false); $('#pauseB').onclick = () => pause(true);
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+}
+const gyroHint = () => { if (touch && opt.gyro) setTimeout(() => { if (!input.gyroOk && game.mode === 'play') ui.toast('자이로 신호가 없어 터치로 조작합니다.', 3); }, 5500); };
+$('#play').onclick = async () => { await arm(); begin(stage); gyroHint(); };
+$('#vsB').onclick = () => lobbyOpen();
+lobbyInit({ arm, begin: (i, sd, vs) => { side = sd; stage = i; online = vs; show('#build', true); setTimeout(() => { show('#build', false); show('#hud', true); setHud(); game.start(i, sd, vs); }, 40); } });
+const exit = () => { if (online) { online = null; leave(); side = opt.side === 'hunter' ? 'hunter' : 'vampire'; stage = open(); if (location.hash.startsWith('#room')) history.replaceState(null, '', location.pathname + location.search); } toMenu(); };
+$('#again').onclick = () => { if (online) { online = null; show('#end', false); show('#hud', false); rematch(); } else begin(next); };
+$('#home').onclick = $('#quit').onclick = exit;
+$('#resume').onclick = () => { pause(false); show('#pause', false); }; $('#pauseB').onclick = () => pause(true);
+document.addEventListener('visibilitychange', () => { if (document.hidden && !online) pause(true); });
 addEventListener('orientationchange', () => setTimeout(() => input.recenter(), 400));
 
 drawSide(); syncOpts();
@@ -126,7 +131,7 @@ input.initPlatform().then((s) => { if (s === 'unavailable' && touch) show('#gyro
 let last = performance.now();
 function loop(now) {
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; game.watch(raw);
-  if (input.take('pause')) pause(game.mode === 'play');
+  if (input.take('pause')) pause(online ? $('#pause').hidden : game.mode === 'play');
   game.frame(dt); if (!window.__hold) requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HUNT, THRALL, VAMP, MATES, DUEL } from './config.js';
+import { HUNT, THRALL, VAMP, MATES, DUEL, VS } from './config.js';
 import { makeHero, makeThrall, makeLord, makeMate, makeTrap, makeTomb, makeBat, makeCitizen } from './actors.js';
 import { opt, saveOpt } from './input.js';
 import { sfx, buzz } from './audio.js';
@@ -17,10 +17,11 @@ const need = (lv) => HUNT.xpPerLv * lv;
 
 export class Hunt {
   constructor(game, R) {
-    this.g = game; this.h = hero(); this.kills = 0; this.lords = 0; this.lost = []; this.reveal = 0; this.traps = []; this.tracers = [];
+    this.g = game; this.h = game.vs ? game.vs.profile : hero(); this.kills = 0; this.lords = 0; this.lost = []; this.reveal = 0; this.traps = []; this.tracers = [];
     this.items = { ...HUNT.items }; this.gun = this.h.weapon === 'gun'; this.clip = HUNT.gun.clip; this.reloadT = 0; this.lampOn = true; this.lit = true; this.healT = 0; this.traceT = 0; this.trace = null; this.gained = 0; this.pickT = 1.2;
     const p = game.p; p.pos.copy(game.world.hunterSpawn); p.yaw = game.camYaw = Math.PI; game.camPitch = -0.14; p.hp = this.maxHp;
     game.level.remove(p.body.g); p.body = makeHero(this.h.weapon); game.level.add(p.body.g);
+    this.tracerGeo = new THREE.BoxGeometry(1, 1, 1); if (game.vs) return; // 대전에서는 상대와 부하를 versus.js가 배치한다
     // 배치: 시작 지점에서 떨어진 교차로
     const spots = []; const S = game.world.hunterSpawn; for (const [x, z] of game.world.nodes) if (Math.hypot(x - S.x, z - S.z) > 22) spots.push([x, z]); const base = [...spots];
     const take = (f = () => true) => { if (spots.length < 2) spots.push(...base); const c = spots.filter(([x, z]) => f(x, z)), s = c[Math.floor(R() * c.length)] || spots[0]; if (spots.length > 1) spots.splice(spots.indexOf(s), 1); return s; };
@@ -32,7 +33,7 @@ export class Hunt {
   }
   get pending() { return this.h.picks; } // 아직 고르지 않은 동료 수. 저장되므로 쓰러져도 다음 밤에 고를 수 있다.
   set pending(v) { this.h.picks = v; saveOpt(); }
-  get maxHp() { return HUNT.hp + (this.h.level - 1) * HUNT.hpPerLv; }
+  get maxHp() { return this.g.vs ? VS.hunterHp : HUNT.hp + (this.h.level - 1) * HUNT.hpPerLv; }
   get mates() { return this.g.npcs.filter((n) => n.kind === 'mate' && !n.dead); }
   get foes() { return this.g.npcs.filter((n) => (n.kind === 'thrall' || n.kind === 'vampire') && !n.dead); }
   foe(kind, m, x, z, R, hp) { const n = this.g.addNpc(kind, m, x, z, R); n.hp = n.max = hp; n.cfg = kind === 'vampire' ? VAMP : THRALL; n.tg = null; n.preyCd = 6 + R() * 14; n.look = R() * 0.3; n.bar.material.color.set(kind === 'vampire' ? 0xff2d5a : 0xff7a3c); return n; }
@@ -73,7 +74,7 @@ export class Hunt {
   /* ---------- 공격 ---------- */
   attack() { this.gun ? this.shoot() : this.stab(); }
   stab() {
-    const g = this.g, p = g.p, S = HUNT.stake; p.atkCd = S.cooldown; p.atkT = 0; p.side *= -1; sfx.slash();
+    const g = this.g, p = g.p; if (g.vs) g.vs.atk++; const S = HUNT.stake; p.atkCd = S.cooldown; p.atkT = 0; p.side *= -1; sfx.slash();
     const list = this.foes.filter((n) => n.pos.distanceTo(p.pos) < 5 && n.state !== 'bat').sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
     p.yaw = list[0] ? yawOf(list[0].pos.x - p.pos.x, list[0].pos.z - p.pos.z) : p.moving ? p.yaw : g.camYaw;
     g.slash.visible = true; g.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); g.slash.rotation.set(-Math.PI / 2 + 0.22, p.yaw, 0.3 * p.side); g.slash.material.uniforms.side.value = p.side; g.slash.material.uniforms.k.value = 0;
@@ -93,7 +94,7 @@ export class Hunt {
     let best = null, ba = (G.assist * Math.PI) / 180, bp = null;
     for (const n of this.foes) { const c = new THREE.Vector3(n.pos.x, n.pos.y + (n.state === 'bat' ? 0.4 : 1.15), n.pos.z), d = c.distanceTo(muzzle); if (d > G.range) continue; const a = f.angleTo(c.clone().sub(o)), k = d < 3 ? 0.45 : 0; if (a - k < ba && g.col.clear(muzzle, c)) { ba = a - k; best = n; bp = c; } }
     if (!bp) { const t = g.col.ray(o.x, o.y, o.z, f.x, f.y, f.z, G.range + 6); bp = o.clone().addScaledVector(f, t); g.fx.burst(bp.x, bp.y, bp.z, '#b8b4c4', 4, 2, 0.08); }
-    this.tracer(muzzle, bp, '#e6f0ff'); sfx.shot(); buzz(25); g.shake = Math.max(g.shake, 0.14); g.camPitch = Math.min(0.75, g.camPitch + 0.012); this.flash = 0.07; g.fx.burst(muzzle.x, muzzle.y, muzzle.z, '#ffd890', 4, 3, 0.07, 3);
+    this.tracer(muzzle, bp, '#e6f0ff'); if (g.vs) { g.vs.atk++; g.vs.shot(muzzle, bp); } sfx.shot(); buzz(25); g.shake = Math.max(g.shake, 0.14); g.camPitch = Math.min(0.75, g.camPitch + 0.012); this.flash = 0.07; g.fx.burst(muzzle.x, muzzle.y, muzzle.z, '#ffd890', 4, 3, 0.07, 3);
     if (best) { this.hurtFoe(best, G.damage * this.power() * (best.state === 'stagger' ? 1.6 : 1), p.pos, 5, true); }
     if (this.clip <= 0) g.tip('reload', '은탄환을 다 썼습니다. 재장전하는 동안 거리를 벌리세요.', 3);
   }
@@ -111,16 +112,17 @@ export class Hunt {
     });
   }
   hurtFoe(n, v, from, push = 5, shot = false) {
-    if (n.dead) return;
+    if (n.dead) return; if (n.remote) { this.g.vs.hit(n, v * (shot ? VS.gun : VS.stake), shot); return; }
     if (this.g.mini) { // 원거리 공격, 함정, 동료의 공격은 적을 약화시키기만 하고 승부는 대결로 가린다
       n.weak = Math.min(3, (n.weak || 0) + (from === this.g.p.pos ? 1 : shot || push < 5 ? 0.34 : 2)); v = 0; n.hp = n.max * (1 - Math.round(n.weak) * 0.18); if (from === this.g.p.pos) this.g.tip('weak', '적이 약해졌습니다! 최대 3단계까지 대결 목표 점수가 낮아집니다.', 3.5);
     } const g = this.g, l = flat(n.pos, from) || 1; n.hp -= v; n.hitT = 0.16; const k = n.kind === 'vampire' ? 0.55 : 1; n.kx = ((n.pos.x - from.x) / l) * push * k; n.kz = ((n.pos.z - from.z) / l) * push * k;
     sfx.hit(); g.fx.burst(n.pos.x, n.pos.y + 1.1, n.pos.z, n.kind === 'vampire' ? '#c3183a' : '#6f1a34', 8, 4); if (from === g.p.pos) { g.stop = Math.max(g.stop, 0.045); g.shake = Math.max(g.shake, 0.14); buzz(18); }
     if (n.state === 'bat' && shot) { this.unbat(n); n.state = 'stagger'; n.timer = 0; g.say('박쥐를 격추했습니다!', 1.6); }
-    if (n.state === 'walk' || n.state === 'prey') this.wake(n, g.p); if (n.hp <= 0) this.slay(n);
+    if (n.state === 'walk' || n.state === 'prey') this.wake(n, g.p); if (n.hp <= 0) this.slay(n); else if (g.vs) g.vs.ally(false);
   }
   slay(n) {
     const g = this.g; if (n.bat) this.unbat(n); n.dead = true; n.state = 'dead'; n.timer = 1.4; n.mark.visible = n.bar.visible = false; g.fx.burst(n.pos.x, n.pos.y + 1, n.pos.z, '#4a4458', 26, 4, 0.2); g.fx.burst(n.pos.x, n.pos.y + 1, n.pos.z, '#ff7a3c', 12, 5, 0.1, 2.5); this.traceT = 0;
+    if (g.vs) { this.kills++; g.vs.ally(true); g.say('부하를 처치했습니다. 진짜 목표는 뱀파이어입니다.', 2); return; }
     if (n.kind === 'vampire') this.lords++; else this.kills++;
     this.addXp(HUNT.xp[n.kind]); if (n.kind === 'vampire') g.say(this.lords < g.st.lords ? `뱀파이어를 처치했습니다! ${g.st.lords - this.lords}명 남았습니다.` : '뱀파이어를 처치했습니다!', 3); else if (this.kills < g.st.goal) g.say(`부하를 처치했습니다. ${this.g.st.goal - this.kills}명 남았습니다.`);
     if (this.lords >= this.g.st.lords || this.kills >= this.g.st.goal) this.won = true;
@@ -146,7 +148,7 @@ export class Hunt {
     const g = this.g; this.traps = this.traps.filter((t) => {
       t.t += dt; if (t.t < 0.7) return true; const P = t.m.position, near = this.foes.some((n) => n.state !== 'bat' && flat(n.pos, P) < (t.kind === 'garlic' ? 2.3 : 3) && Math.abs(n.pos.y - P.y) < 2); if (!near) return true;
       const gl = t.kind === 'garlic', rad = gl ? 4.8 : 6.5; g.level.remove(t.m); g.fx.burst(P.x, P.y + 0.5, P.z, gl ? '#dbe8b0' : '#e8f2ff', 46, 7, 0.2, gl ? 1.4 : 3); sfx.bell(1); if (!gl) this.burstAt = { x: P.x, y: P.y + 1.4, z: P.z, t: 0.8 };
-      this.reveal = HUNT.reveal; for (const n of this.foes) { const d = flat(n.pos, P); if (d < rad) { if (n.bat) this.unbat(n); this.hurtFoe(n, gl ? 16 : 48, P, gl ? 5 : 10); if (!n.dead) { n.state = gl ? 'stun' : 'fear'; n.timer = 0; n.fear = P.clone(); } } else if (n.state === 'walk' || n.state === 'prey') this.wake(n, g.p, true); }
+      this.reveal = HUNT.reveal; for (const n of this.foes) { const d = flat(n.pos, P); if (d < rad) { if (n.remote) { g.vs.trap(t.kind, P); continue; } if (n.bat) this.unbat(n); this.hurtFoe(n, gl ? 16 : 48, P, gl ? 5 : 10); if (!n.dead) { n.state = gl ? 'stun' : 'fear'; n.timer = 0; n.fear = P.clone(); } } else if (n.state === 'walk' || n.state === 'prey') this.wake(n, g.p, true); }
       g.say(gl ? '마늘 발동! 적이 비틀거립니다. 서로의 위치가 드러났습니다.' : '십자가 발동! 적이 달아납니다. 서로의 위치가 드러났습니다.', 3.2, true); return false;
     });
     if (this.burstAt && (this.burstAt.t -= dt) <= 0) this.burstAt = null;
@@ -182,7 +184,7 @@ export class Hunt {
     if (n.tg?.dead) { n.tg = p; n.saw = false; }
     switch (n.state) {
       case 'walk': {
-        if (n.preyCd <= 0) { const q = g.npcs.find((x) => x.kind === 'citizen' && !x.dead && flat(x.pos, n.pos) < 15); n.preyCd = 5; if (q) { n.prey = q; n.state = 'prey'; n.timer = 0; } }
+        if (n.preyCd <= 0 && !g.vs) { const q = g.npcs.find((x) => x.kind === 'citizen' && !x.dead && flat(x.pos, n.pos) < 15); n.preyCd = 5; if (q) { n.prey = q; n.state = 'prey'; n.timer = 0; } }
         g.roam(n, c.walk, dt); return;
       }
       case 'prey': { // 시민 습격: 비명이 위치를 알려 준다
@@ -230,7 +232,7 @@ export class Hunt {
     else if (p.atkT < 0.24) { const k = p.atkT / 0.24; b.armR.rotation.x = k < 0.4 ? 1.7 : 1.35; b.armR.low.rotation.x = k < 0.4 ? 0.9 : -0.1; b.b.rotation.y = 0.5 - k * 0.7; }
   }
   hud(base) {
-    const g = this.g, p = g.p, G = HUNT.gun; return { ...base, hunt: true, hp: clamp(p.hp / this.maxHp, 0, 1), blood: p.blood / 100, fed: this.kills, goal: this.g.st.goal, lordN: this.lords, lordG: this.g.st.lords, lampOn: this.lampOn, bright: this.lit, items: this.items, gun: this.gun, ammo: this.reloadT > 0 ? '장전' : `${this.clip}/${G.clip}`, level: this.h.level, xp: this.h.xp / need(this.h.level), reveal: this.reveal > 0, mates: this.mates.map((m) => [m.rec.name, m.hp / m.max, COLOR[m.rec.attr]]), lord: this.trace?.lord, scream: this.trace?.scream };
+    const g = this.g, p = g.p, G = HUNT.gun; return { ...base, hunt: true, hp: clamp(p.hp / this.maxHp, 0, 1), blood: p.blood / 100, fed: this.kills, goal: this.g.st.goal, lordN: this.lords, lordG: this.g.st.lords, lampOn: this.lampOn, bright: this.lit, items: this.items, gun: this.gun, ammo: this.reloadT > 0 ? '장전' : `${this.clip}/${G.clip}`, level: this.h.level, xp: this.h.xp / need(this.h.level), reveal: this.reveal > 0, mates: this.mates.map((m) => [m.rec.name, m.hp / m.max, COLOR[m.rec.attr]]), lord: this.trace?.lord, scream: this.trace?.scream, coffin: this.trace?.coffin };
   }
   result(win) {
     const h = this.h; return { rows: [['처치한 부하', `${this.kills}명`], ['뱀파이어', `${this.lords}명`], ['얻은 경험치', this.gained], ['사냥꾼 레벨', h.level], ['잃은 동료', this.lost.length ? this.lost.join(', ') : '없음']], score: win ? Math.round(1000 + Math.max(0, this.g.st.night - this.g.t) * 8 + this.lords * 1200 + this.kills * 200 + this.mates.length * 250) : 0 };

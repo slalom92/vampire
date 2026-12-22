@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN, DUEL, USE_MINIGAME } from './config.js';
+import { PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN, DUEL, USE_MINIGAME, VS } from './config.js';
 import { buildWorld, animateWorld, plantMaterial, flyMaterial, snowMaterial } from './world.js';
 import { blockMaterial, MOON_DIR, SUN_DIR } from './blocks.js';
 import { blockTextures, glowTexture, mistTexture, moonTexture, plantTexture } from './textures.js';
@@ -85,14 +85,14 @@ export class Game {
   }
 
   /* ---------- 스테이지 준비 ---------- */
-  load(i, side = this.side || 'vampire') {
-    this.side = side; this.hunt = null;
+  load(i, side = this.side || 'vampire', vs = null) {
+    this.side = side; this.vs = vs; this.hunt = null;
     if (this.level) { this.scene.remove(this.level); this.level.traverse((o) => { if (o.userData.own) o.geometry.dispose(); }); }
     if (!this.world || this.si !== i) { // 같은 마을이면 다시 굽지 않는다
       if (this.world) { this.scene.remove(this.world.group); this.world.group.traverse((o) => { if (o.geometry && !o.isSprite) o.geometry.dispose(); if (o.userData.tmp) o.material.dispose(); }); }
       this.world = buildWorld(stageInfo(i), i, this.shared); this.scene.add(this.world.group); this.world.grass.geometry.instanceCount = Math.round(this.world.plantCount * this.q.plants);
     }
-    this.si = i; this.st = stageInfo(i); const w = this.world; this.col = w.col;
+    this.si = i; this.st = vs ? vs.stage(stageInfo(i)) : stageInfo(i); const w = this.world; this.col = w.col;
     this.level = new THREE.Group(); this.scene.add(this.level);
     this.coffin = makeCoffin(); this.coffin.g.position.copy(w.coffin); this.level.add(this.coffin.g);
     const body = makeVampire(), bat = makeBat(); this.level.add(body.g, bat.g); bat.g.visible = false;
@@ -100,7 +100,8 @@ export class Game {
     this.camYaw = Math.PI; this.camPitch = -0.17; this.camD = 6; this.shake = 0; this.stop = 0;
     this.t = 0; this.fed = 0; this.open = false; this.lidT = 0; this.crossI = 0; this.hurtI = 0; this.sunI = 0; this.beat = 0; this.warned = false; this.kills = 0; this.tips = new Set();
     this.npcs = [];
-    if (side === 'hunter') { this.hunt = new Hunt(this, rng(1700 + i * 53)); this.updateSky(); this.placeCamera(1); return; }
+    if (side === 'hunter') { this.hunt = new Hunt(this, rng(1700 + i * 53)); if (vs) vs.setup(this); this.updateSky(); this.placeCamera(1); return; }
+    if (vs) { vs.setup(this); this.updateSky(); this.placeCamera(1); return; }
     const R = rng(900 + i * 31), spots = [];
     const cf = w.coffin, far = (x, z) => Math.hypot(x - cf.x, z - cf.z - 5); for (const [x, z] of w.nodes) if (far(x, z) > 28) spots.push([x, z]); const base = [...spots];
     const take = (f = () => true) => { if (spots.length < 2) spots.push(...base); const c = spots.filter(([x, z]) => f(x, z)); const s = c[Math.floor(R() * c.length)] || spots[0]; if (spots.length > 1) spots.splice(spots.indexOf(s), 1); return s; };
@@ -124,7 +125,7 @@ export class Game {
     if (kind === 'priest') { const g = n.halo = spr(0xa9c8ff, 3.6, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.5 }); g.position.set(0, 1.4, -0.65); }
     this.npcs.push(n); return n;
   }
-  start(i, side) { this.load(i, side); this.mode = 'play'; this.input.reset(); this.input.takeGyroLook(); this.say(this.hunt ? `해가 뜨기 전에 부하 ${this.st.goal}명이나 뱀파이어 ${this.st.lords}명을 사냥하세요. 흔적 표시를 따라가면 됩니다.` : `관에서 깨어났습니다. ${this.st.goal}명을 흡혈하고 돌아오세요. 첫 먹잇감은 묘지 앞 길에 있습니다.`, 4.5); }
+  start(i, side, vs) { this.load(i, side, vs); this.mode = 'play'; this.input.reset(); this.input.takeGyroLook(); if (vs) return; this.say(this.hunt ? `해가 뜨기 전에 부하 ${this.st.goal}명이나 뱀파이어 ${this.st.lords}명을 사냥하세요. 흔적 표시를 따라가면 됩니다.` : `관에서 깨어났습니다. ${this.st.goal}명을 흡혈하고 돌아오세요. 첫 먹잇감은 묘지 앞 길에 있습니다.`, 4.5); }
   say(t, s = 2.6, bad = false) { this.ui.toast(t, s, bad); }
   tip(k, t, s = 4) { if (this.si === 0 && !this.tips.has(k)) { this.tips.add(k); this.say(t, s); } }
 
@@ -173,6 +174,7 @@ export class Game {
     this.cam.position.set(Math.cos(a) * 58, 32, Math.sin(a) * 58); this.cam.lookAt(0, 4, 0); this.sky.position.copy(this.cam.position);
   }
   update(dt) {
+    if (this.vs?.update(dt)) { this.placeCamera(dt); this.pose(dt); this.hud(); return; }
     this.t += dt; const p = this.p;
     this.updateSky();
     p.inv -= dt; p.dashCd -= dt; p.atkCd -= dt; p.atkT += dt;
@@ -185,6 +187,7 @@ export class Game {
     this.npcs = this.npcs.filter((n) => !n.gone);
     this.placeCamera(dt); this.pose(dt); this.dangers(dt); this.coffinCheck(dt); this.hud();
     if (this.hunt?.won && !this.hunt.pending) this.finish(true);
+    if (this.vs && this.hunt && p.hp <= 0) { this.vs.fall(); return; }
     if (p.hp <= 0) this.finish(false, this.lastHit || '밤이 당신을 삼켰습니다.');
   }
 
@@ -223,7 +226,7 @@ export class Game {
     for (const q of ['attack', 'dash', 'jump']) this.input.take(q);
   }
   walk(dt) {
-    const p = this.p, a = this.input.axis(), m = Math.hypot(a.x, a.y), s = Math.sin(this.camYaw), c = Math.cos(this.camYaw);
+    const stuck = this.vs && (this.vs.freeze > 0 || this.vs.down > 0); if (stuck) this.input.pressed.clear(); const p = this.p, a = stuck ? { x: 0, y: 0 } : this.input.axis(), m = Math.hypot(a.x, a.y), s = Math.sin(this.camYaw), c = Math.cos(this.camYaw);
     const wx = a.x * c - a.y * s, wz = -a.x * s - a.y * c, feeding = p.feedT > 0;
     if (this.input.take('dash') && p.dashCd <= 0 && !feeding) {
       if (p.carry) this.drop();
@@ -232,7 +235,7 @@ export class Game {
     }
     if (this.input.take('jump') && p.ground && !feeding) { p.vel.y = P.jump; p.ground = false; sfx.jump(); }
     const hit = this.input.take('attack');
-    if (this.hunt) { if ((hit || (this.hunt.gun && this.input.held.has('attack'))) && p.atkCd <= 0) this.hunt.attack(); }
+    if (this.hunt) { if ((hit || (this.hunt.gun && this.input.held.has('attack') && !stuck)) && p.atkCd <= 0) this.hunt.attack(); }
     else if (hit && p.atkCd <= 0 && !p.carry && !feeding) this.claw();
     let vx = 0, vz = 0;
     if (p.dashT > 0) { p.dashT -= dt; vx = p.dx * P.dashSpeed; vz = p.dz * P.dashSpeed; p.vel.y = 0; }
@@ -246,13 +249,14 @@ export class Game {
     p.ground = p.landed; if (p.landed) { if (vy < -14) { this.shake = 0.3; this.fx.burst(p.pos.x, p.pos.y, p.pos.z, '#7d7890', 10, 3); } p.vel.y = Math.max(p.vel.y, -1); if (p.vel.y < 0) p.vel.y = -1; }
   }
   claw() {
-    const p = this.p; p.atkCd = P.clawCooldown; p.atkT = 0; p.side *= -1; sfx.slash();
-    const foes = this.npcs.filter((n) => n.kind !== 'citizen' && !n.dead && n.pos.distanceTo(p.pos) < 5).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
+    const p = this.p; if (this.vs) this.vs.atk++; p.atkCd = P.clawCooldown; p.atkT = 0; p.side *= -1; sfx.slash();
+    const foes = this.npcs.filter((n) => n.kind !== 'citizen' && n.kind !== 'ally' && !n.dead && !n.out && n.pos.distanceTo(p.pos) < 5).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
     p.yaw = foes[0] ? yawOf(foes[0].pos.x - p.pos.x, foes[0].pos.z - p.pos.z) : p.moving ? p.yaw : this.camYaw; // 가까운 적 자동 조준
     this.slash.visible = true; this.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); this.slash.rotation.set(-Math.PI / 2 + 0.22, p.yaw, 0.35 * p.side); this.slash.material.uniforms.side.value = p.side; this.slash.material.uniforms.k.value = 0;
     for (const n of foes) {
       const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z, d = Math.hypot(dx, dz);
       if (d > P.clawRange || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 1.1) continue;
+      if (n.remote) { p.blood = Math.min(P.blood, p.blood + P.clawBlood); this.vs.hit(n, VS.claw); continue; }
       if (this.mini && n.kind === 'hunter') { this.duel(n, n.state === 'walk'); return; }
       n.hp -= P.clawDamage; n.hitT = 0.18; n.kx = (dx / (d || 1)) * 7; n.kz = (dz / (d || 1)) * 7; p.blood = Math.min(P.blood, p.blood + P.clawBlood);
       this.stop = 0.055; this.shake = 0.18; sfx.hit(); buzz(20); this.fx.burst(n.pos.x, n.pos.y + 1.2, n.pos.z, '#c3183a', 9, 4);
@@ -288,14 +292,14 @@ export class Game {
   }
   fedOne() {
     const p = this.p, n = p.carry; p.carry = null; p.feedT = 0; this.needUp = true; n.dead = true; n.state = 'dead'; n.timer = 0; n.vy = 0;
-    this.fed++; p.hp = Math.min(P.hp, p.hp + FEED.hp); p.blood = Math.min(P.blood, p.blood + FEED.blood);
+    this.fed++; if (this.vs) this.vs.fedOne(n.pos); p.hp = Math.min(P.hp, p.hp + FEED.hp); p.blood = Math.min(P.blood, p.blood + FEED.blood);
     if (this.fed === this.st.goal) { this.open = true; this.coffin.beam.visible = true; sfx.bell(3); this.say('관이 열렸습니다. 해가 뜨기 전에 돌아가세요. 더 마시면 추가 점수입니다.', 5); }
     else if (this.fed < this.st.goal) this.say(`흡혈 완료. ${this.st.goal - this.fed}명 남았습니다.`);
     else this.say('추가 흡혈! 이제 돌아갈 시간을 확인하세요.');
   }
 
   /* ---------- NPC ---------- */
-  noise(pos, rad) { for (const n of this.npcs) if (n.kind === 'hunter' && !n.dead && n.pos.distanceTo(pos) < rad) { if (n.state === 'walk') this.alert(n); n.last = pos.clone(); } }
+  noise(pos, rad) { if (this.vs) this.vs.scream(pos); for (const n of this.npcs) if (n.kind === 'hunter' && !n.dead && n.pos.distanceTo(pos) < rad) { if (n.state === 'walk') this.alert(n); n.last = pos.clone(); } }
   alert(n) { n.state = 'chase'; n.timer = 0; n.last = this.p.pos.clone(); sfx.alert(); this.tip('hunter', this.mini ? '사냥꾼이 쫓아옵니다! 붙잡히면 대결이 시작됩니다. 어둠 속에서 기습하면 유리합니다.' : '사냥꾼이 쫓아옵니다! 머리 위 표시가 붉어지면 대시로 피하고 반격하세요.', 4.5); }
   sees(n, dist, fov) {
     const p = this.p, dx = p.pos.x - n.pos.x, dz = p.pos.z - n.pos.z, d = Math.hypot(dx, dz);
@@ -332,6 +336,7 @@ export class Game {
   // 같은 높이의 땅이면 곧장, 아니면 길(디딤돌)을 따라가야 한다
   sameLv(a, b) { return Math.abs((this.world.h(a.x, a.z) ?? 0) - (this.world.h(b.x, b.z) ?? 0)) < 1.7; }
   npc(n, dt) {
+    if (n.remote) { this.vs.puppet(n, dt); return; }
     if (n.state === 'bat' && !n.dead) { this.hunt.batMove(n, dt); return; }
     const p = this.p, m = n.m; n.moving = false; n.timer += dt; n.hitT -= dt;
     const d = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z);
@@ -419,7 +424,7 @@ export class Game {
 
   /* ---------- 십자가, 햇빛 ---------- */
   dangers(dt) {
-    if (this.hunt) { this.hurtI = Math.max(0, this.hurtI - dt * 2); this.crossI = 0; this.sunI = 0; const left = this.st.night - this.t; if (left < SUN.warnAt && !this.warned) { this.warned = true; sfx.bell(2); this.say('곧 해가 뜹니다. 해가 뜨면 사냥감이 숨어 버립니다!', 4, true); } if (left <= 0) this.finish(false, '해가 떠서 뱀파이어들이 모두 숨어 버렸습니다.'); if (this.p.hp < 30 && this.time - this.beat > 0.85) { this.beat = this.time; sfx.heart(); } return; }
+    if (this.hunt) { this.hurtI = Math.max(0, this.hurtI - dt * 2); this.crossI = 0; this.sunI = 0; const left = this.st.night - this.t; if (left < SUN.warnAt && !this.warned) { this.warned = true; sfx.bell(2); this.say(this.vs ? '곧 해가 뜹니다. 햇빛이 뱀파이어를 태웁니다!' : '곧 해가 뜹니다. 해가 뜨면 사냥감이 숨어 버립니다!', 4, true); } if (left <= 0 && !this.vs) this.finish(false, '해가 떠서 뱀파이어들이 모두 숨어 버렸습니다.'); if (this.p.hp < 30 && this.time - this.beat > 0.85) { this.beat = this.time; sfx.heart(); } return; }
     const p = this.p, q = new THREE.Vector3(); let on = 0;
     this.cam.updateMatrixWorld();
     for (const n of this.npcs) if (n.kind === 'priest' && !n.dead) {
@@ -442,7 +447,7 @@ export class Game {
     if (p.hp < 30 && this.time - this.beat > 0.85) { this.beat = this.time; sfx.heart(); }
   }
   coffinCheck(dt) {
-    if (this.hunt) return;
+    if (this.hunt) { if (this.vs) { this.lidT = clamp(this.lidT + (this.vs.opened ? dt : -dt), 0, 1); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.beam.material.uniforms.time.value = this.time; } return; }
     const c = this.world.coffin, p = this.p, d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
     this.lidT = clamp(this.lidT + (this.open ? dt : -dt), 0, 1); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3;
     this.coffin.beam.material.uniforms.time.value = this.time;
@@ -488,7 +493,7 @@ export class Game {
     this.cam.rotation.set(this.camPitch, this.camYaw, p.fly ? -p.roll * 0.22 : 0, 'YXZ'); this.sky.position.copy(this.cam.position);
   }
   pose(dt) {
-    const p = this.p, b = p.body, t = p.bat; b.g.visible = !p.fly && this.camD > 1.1; t.g.visible = p.fly;
+    const p = this.p, b = p.body, t = p.bat; b.g.visible = !p.fly && this.camD > 1.1 && !(this.vs?.down > 0); t.g.visible = p.fly;
     if (p.fly) {
       t.g.position.copy(p.pos); t.g.position.y += 0.45; t.g.rotation.set(p.pitch * 0.8, p.yaw, -p.roll * 0.75, 'YXZ');
       const w = Math.sin(this.time * (p.pitch > 0.1 ? 24 : 17)) * (p.pitch < -0.35 ? 0.2 : 0.75); t.l.a.rotation.z = -w; t.r.a.rotation.z = w; t.l.b.rotation.z = -w * 0.7; t.r.b.rotation.z = w * 0.7;
@@ -509,14 +514,15 @@ export class Game {
     const p = this.p, w = this.hunt ? this.hunt.trace || { x: p.pos.x, z: p.pos.z } : this.world.coffin, c = v3(w.x, (w.y ?? this.world.h(w.x, w.z) ?? 0) + 1.6, w.z), d = Math.hypot(w.x - p.pos.x, w.z - p.pos.z), v = c.clone().applyMatrix4(this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert()), q = c.project(this.cam);
     let x = q.x, y = q.y; if (v.z > 0) { x = x > 0 ? -1 : 1; y = 0; }
     const S = { hp: clamp(p.hp / P.hp, 0, 1), blood: p.blood / P.blood, k: clamp(this.t / this.st.night, 0, 1), left: this.st.night - this.t, fed: this.fed, goal: this.st.goal, open: this.open, fly: p.fly, carry: !!p.carry, target: !!this.target, lit: this.inLight(p.pos), feed: p.feedT / FEED.time, dash: p.dashCd <= 0,
-      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 }; this.ui.hud(this.hunt ? this.hunt.hud(S) : S);
+      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 }; if (this.vs) { const m = Math.max(0, Math.ceil(S.left)); S.text = this.vs.text(S.left, `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`); S.ping = this.vs.net.ping; } this.ui.hud(this.hunt ? this.hunt.hud(S) : S);
   }
   finish(win, why) {
-    if (this.mode !== 'play') return; this.mode = 'over'; this.won = win; this.overT = 0; const p = this.p; if (p.carry) this.drop();
+    if (this.mode !== 'play') return; if (this.vs) this.vs.over(win, why); this.mode = 'over'; this.won = win; this.overT = 0; const p = this.p; if (p.carry) this.drop();
     p.fly = false; p.bat.g.visible = false; p.body.g.visible = !!(this.hunt && win);
     if (win) sfx.win(); else { sfx.lose(); buzz(250); this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#3a3344', 50, 5, 0.22); this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#c3183a', 20, 5); }
     const left = Math.max(0, this.st.night - this.t), extra = Math.max(0, this.fed - this.st.goal);
     this.result = { win, why, left, fed: this.fed, extra, kills: this.kills, hp: Math.max(0, Math.round(p.hp)), score: win ? Math.round(1000 + left * 10 + extra * 500 + this.kills * 300 + p.hp * 5) : 0, stage: this.si, ...(this.hunt ? { hunt: true, ...this.hunt.result(win) } : {}) };
+    if (this.vs) { const v = this.vs, h = v.side === 'hunter'; Object.assign(this.result, { vs: true, left: v.left, rows: [['내 진영', h ? '사냥꾼' : '뱀파이어'], ['뱀파이어의 흡혈', `${h ? v.fed || 0 : this.fed}/${VS.goal}명`], ['사냥꾼이 쓰러진 횟수', `${v.downs}번`], ['밤이 지난 시간', `${Math.floor(this.t / 60)}분 ${Math.floor(this.t % 60)}초`]] }); }
   }
   outro(dt) {
     this.overT += dt;
