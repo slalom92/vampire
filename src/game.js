@@ -1,0 +1,431 @@
+import * as THREE from 'three';
+import { STAGES, PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN } from './config.js';
+import { buildWorld, blockMaterial, blockTexture, glowTexture, NODES } from './world.js';
+import { makeVampire, makeHunter, makePriest, makeCitizen, makeBat, makeCoffin, swing, Particles } from './actors.js';
+import { sfx, buzz } from './audio.js';
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
+const ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const turnTo = (a, b, max) => a + clamp(ang(b - a), -max, max);
+const yawOf = (dx, dz) => Math.atan2(-dx, -dz); // 정면 -Z 기준
+const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
+const C = (h) => new THREE.Color(h);
+// 밤의 진행도에 따른 하늘색: [진행도, 위, 아래(안개), 블록 밝기]
+const SKY = [
+  [0, C('#0a0b22'), C('#1c1b3d'), C('#5d64a0')], [0.72, C('#101638'), C('#2c2750'), C('#666ba6')],
+  [0.9, C('#2b3468'), C('#a8566a'), C('#9d85ac')], [1, C('#5b86c4'), C('#ffb070'), C('#ffd9b0')],
+];
+
+export class Game {
+  constructor(canvas, input, ui) {
+    this.input = input; this.ui = ui;
+    this.r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.r.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+    this.scene = new THREE.Scene(); this.scene.fog = new THREE.FogExp2(0x1c1b3d, 0.016);
+    this.cam = new THREE.PerspectiveCamera(68, 1, 0.1, 400);
+    this.shared = { glow: glowTexture() }; this.shared.blockMat = blockMaterial(blockTexture());
+    this.hemi = new THREE.HemisphereLight(0xaab4ff, 0x4a4058, 2.2); this.sunL = new THREE.DirectionalLight(0xcdd6ff, 1.5); this.sunL.position.set(-3, 6, 4);
+    this.scene.add(this.hemi, this.sunL);
+    this.makeSky();
+    this.fx = new Particles(this.scene);
+    this.slash = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.3, 14, 1, 0.5, 2.1), new THREE.MeshBasicMaterial({ color: 0xffe9ee, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    this.slash.rotation.order = 'YXZ'; this.slash.visible = false; this.scene.add(this.slash);
+    this.mode = 'menu'; this.time = 0;
+    this.resize(); addEventListener('resize', () => this.resize());
+    this.load(0);
+  }
+  resize() { this.r.setSize(innerWidth, innerHeight, false); this.cam.aspect = innerWidth / innerHeight; this.cam.fov = innerWidth < innerHeight ? 78 : 64; this.cam.updateProjectionMatrix(); }
+
+  makeSky() {
+    this.skyU = { a: { value: C('#000') }, b: { value: C('#000') } };
+    this.sky = new THREE.Group(); this.scene.add(this.sky);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 20, 12), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: this.skyU,
+      vertexShader: 'varying float h; void main(){ h=normalize(position).y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: 'uniform vec3 a; uniform vec3 b; varying float h; void main(){ gl_FragColor=vec4(mix(b,a,smoothstep(0.,.55,h)),1.);\n#include <colorspace_fragment>\n}' }));
+    dome.renderOrder = -2;
+    const s = [], n = 420;
+    for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, y = 0.08 + Math.random() * 0.9, q = Math.sqrt(1 - y * y); s.push(Math.cos(a) * q * 280, y * 280, Math.sin(a) * q * 280); }
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(s, 3));
+    this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xdfe4ff, size: 2, sizeAttenuation: false, transparent: true, fog: false, depthWrite: false }));
+    const sq = (c, w) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w), new THREE.MeshBasicMaterial({ color: c, fog: false, depthWrite: false })); this.sky.add(m); return m; };
+    this.sky.add(dome, this.stars);
+    this.moon = sq(0xe9ecff, 24); this.sun = sq(0xfff0b8, 34);
+    for (const m of [this.moon, this.sun]) { const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.shared.glow, color: m.material.color, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5 })); g.scale.setScalar(4 * m.geometry.parameters.width); m.add(g); }
+  }
+
+  /* ---------- 스테이지 준비 ---------- */
+  load(i) {
+    if (this.world) { this.scene.remove(this.level); this.level.traverse((o) => { if (o.geometry && o.geometry.attributes.lit) o.geometry.dispose(); }); }
+    this.si = i; this.st = STAGES[i];
+    const w = this.world = buildWorld(this.st, i, this.shared); this.col = w.col;
+    this.level = new THREE.Group(); this.scene.add(this.level); this.level.add(w.group);
+    this.coffin = makeCoffin(); this.coffin.g.position.copy(w.coffin); this.level.add(this.coffin.g);
+    const body = makeVampire(), bat = makeBat(); this.level.add(body.g, bat.g); bat.g.visible = false;
+    this.p = { pos: v3(-36, 0, -33), vel: v3(0, 0, 0), yaw: Math.PI, pitch: 0, roll: 0, r: 0.4, h: 1.75, hp: P.hp, blood: P.startBlood, ground: true, body, bat, fly: false, carry: null, feedT: 0, dashT: 0, dashCd: 0, atkCd: 0, atkT: 9, side: 1, inv: 0, walkT: 0, fall: 0 };
+    this.camYaw = Math.PI; this.camPitch = -0.17; this.camD = 6; this.shake = 0; this.stop = 0;
+    this.t = 0; this.fed = 0; this.open = false; this.lidT = 0; this.crossI = 0; this.hurtI = 0; this.sunI = 0; this.beat = 0; this.warned = false; this.kills = 0; this.tips = new Set();
+    this.npcs = [];
+    const R = w.rand, spots = [];
+    for (const x of NODES) for (const z of NODES) if (Math.hypot(x + 36, z + 36) > 28) spots.push([x, z]);
+    const take = (f = () => true) => { const c = spots.filter(([x, z]) => f(x, z)); const s = c[Math.floor(R() * c.length)] || spots[0]; if (spots.length > 1) spots.splice(spots.indexOf(s), 1); return s; };
+    // 첫 먹잇감은 묘지 가까이에
+    this.addNpc('citizen', makeCitizen(R), -36, -24, R);
+    for (let k = 1; k < this.st.citizens; k++) { const [x, z] = take(); this.addNpc('citizen', makeCitizen(R), x, z, R); }
+    for (let k = 0; k < this.st.hunters; k++) { const [x, z] = take((a, b) => Math.hypot(a + 36, b + 36) > 45); this.addNpc('hunter', makeHunter(), x, z, R); }
+    for (let k = 0; k < this.st.priests; k++) { const [x, z] = k ? take() : [24, 0]; this.addNpc('priest', makePriest(), x, z, R); }
+    this.updateSky(); this.placeCamera(1);
+  }
+  addNpc(kind, m, x, z, R) {
+    const n = { kind, m, pos: v3(x, 0, z), yaw: R() * 6.28, r: 0.38, h: 1.75, vy: 0, node: [x, z], prev: null, off: (R() - 0.5) * 3.4, t: R() * 6, state: 'walk', timer: 0, wait: R() * 2, hp: kind === 'hunter' ? H.hp : kind === 'priest' ? PRIEST.hp : 1, max: kind === 'hunter' ? H.hp : PRIEST.hp, stuck: 0, hitT: 0, kx: 0, kz: 0 };
+    this.level.add(m.g);
+    const spr = (c, s, o = {}) => { const q = new THREE.Sprite(new THREE.SpriteMaterial({ color: c, fog: false, depthWrite: false, ...o })); q.scale.set(s, s, 1); m.g.add(q); return q; };
+    if (kind === 'citizen') { n.mark = spr(0xff3350, 0.3, { depthTest: false, rotation: Math.PI / 4 }); n.mark.position.y = 2.5; }
+    else {
+      n.mark = spr(0xffd23f, 0.34, { depthTest: false }); n.mark.position.y = 2.75; n.mark.visible = false;
+      n.bar = spr(kind === 'hunter' ? 0xff7a3c : 0xe8f2ff, 1); n.bar.position.y = 2.45; n.bar.visible = false;
+    }
+    if (kind === 'hunter') { const g = spr(0xffa040, 2.6, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.7 }); g.position.set(-0.4, 0.6, 0); }
+    if (kind === 'priest') { const g = n.halo = spr(0xcfe6ff, 4, { map: this.shared.glow, blending: THREE.AdditiveBlending, opacity: 0.8 }); g.position.set(0, 1.4, -0.65); }
+    this.npcs.push(n); return n;
+  }
+  start(i) { this.load(i); this.mode = 'play'; this.input.reset(); this.input.takeGyroLook(); this.say('관에서 깨어났습니다. 첫 먹잇감은 묘지 앞 길에 있습니다.', 4.5); }
+  say(t, s = 2.6, bad = false) { this.ui.toast(t, s, bad); }
+  tip(k, t, s = 4) { if (this.si === 0 && !this.tips.has(k)) { this.tips.add(k); this.say(t, s); } }
+
+  /* ---------- 공통 물리 ---------- */
+  slide(e, dx, dy, dz, step = true) {
+    let bumped = false; const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / 0.35));
+    dx /= n; dy /= n; dz /= n; const c = this.col, p = e.pos;
+    for (let i = 0; i < n; i++) {
+      for (const [ax, d] of [['x', dx], ['z', dz]]) {
+        if (!d) continue; p[ax] += d;
+        const b = c.hit(p.x, p.y + 0.02, p.z, e.r, e.h);
+        if (!b) continue;
+        const up = b.y1 - p.y;
+        if (step && up > 0 && up <= 1.05 && !c.hit(p.x, b.y1 + 0.02, p.z, e.r, e.h)) { p.y = b.y1; continue; }
+        p[ax] -= d; bumped = true;
+      }
+      if (dy) {
+        p.y += dy; const b = c.hit(p.x, p.y, p.z, e.r, e.h);
+        if (b) { if (dy < 0) { p.y = b.y1; e.landed = true; } else p.y -= dy; dy = 0; }
+        if (p.y <= 0) { p.y = 0; e.landed = true; }
+      }
+    }
+    return bumped;
+  }
+  inLight(p) { return this.world.lamps.some((L) => Math.hypot(L.x - p.x, L.z - p.z) < 6.2 && p.y < 7); }
+  eye(e, h = 1.5) { return v3(e.pos.x, e.pos.y + h, e.pos.z); }
+
+  /* ---------- 매 프레임 ---------- */
+  frame(dt) {
+    this.time += dt;
+    if (this.mode === 'play') { if (this.stop > 0) this.stop -= dt; else this.update(dt); }
+    else if (this.mode === 'menu') this.menuCam();
+    else if (this.mode === 'over') this.outro(dt);
+    this.fx.update(this.mode === 'pause' ? 0 : dt);
+    this.r.render(this.scene, this.cam);
+  }
+  menuCam() {
+    const a = this.time * 0.05 + 2.4; this.p.body.g.position.copy(this.p.pos);
+    this.cam.position.set(-6 + Math.cos(a) * 40, 19, -6 + Math.sin(a) * 40); this.cam.lookAt(-6, 4, -6); this.sky.position.copy(this.cam.position);
+  }
+  update(dt) {
+    this.t += dt; const p = this.p;
+    this.updateSky();
+    p.inv -= dt; p.dashCd -= dt; p.atkCd -= dt; p.atkT += dt;
+    const look = this.input.takeGyroLook();
+    const lx = this.input.lookX + (p.fly ? 0 : look.x), ly = this.input.lookY + (p.fly ? 0 : look.y); this.input.lookX = this.input.lookY = 0;
+    this.camYaw += lx; this.camPitch = clamp(this.camPitch + ly, -1.15, 0.75);
+    if (this.input.take('bat')) this.toggleBat();
+    if (p.fly) this.fly(dt, lx); else this.walk(dt);
+    this.feed(dt);
+    for (const n of this.npcs) this.npc(n, dt);
+    this.npcs = this.npcs.filter((n) => !n.gone);
+    this.placeCamera(dt); this.pose(dt); this.dangers(dt); this.coffinCheck(dt); this.hud();
+    if (p.hp <= 0) this.finish(false, this.lastHit || '밤이 당신을 삼켰습니다.');
+  }
+
+  toggleBat() {
+    const p = this.p;
+    if (p.fly) { this.unbat(); return; }
+    if (p.blood < P.blood - 0.5) { this.say('혈액 게이지가 가득 차야 변신할 수 있습니다.', 2); return; }
+    p.fly = true; p.pitch = 0.5; p.yaw = this.camYaw; p.feedT = 0; p.vel.set(0, 0, 0); this.camPitch = -0.15; p.r = 0.45; p.h = 0.9; p.pos.y += 0.8;
+    this.input.recenter(); sfx.bat(); buzz(30); this.fx.burst(p.pos.x, p.pos.y + 0.8, p.pos.z, '#2a2238', 22, 5, 0.2);
+    this.tip('fly', this.input.gyroOk ? '폰을 핸들처럼 기울여 선회하고, 몸쪽으로 당기면 상승합니다.' : '스틱을 좌우로 밀면 선회, 위로 밀면 상승합니다.', 5);
+  }
+  unbat() {
+    const p = this.p; p.fly = false; p.r = 0.4; p.h = 1.75; p.vel.set(0, 0, 0); p.ground = false;
+    // 좁은 틈에서 풀리면 위로 밀어 올린다
+    for (let i = 0; i < 30 && this.col.hit(p.pos.x, p.pos.y + 0.02, p.pos.z, p.r, p.h); i++) p.pos.y += 0.5;
+    this.camYaw = p.yaw; sfx.bat(); this.fx.burst(p.pos.x, p.pos.y + 0.8, p.pos.z, '#2a2238', 18, 4, 0.2);
+  }
+  fly(dt) {
+    const p = this.p, a = this.input.axis(), g = this.input.gyroSteer();
+    const sx = clamp(a.x + g.x, -1, 1), sy = clamp(a.y + g.y, -1, 1);
+    p.roll = lerp(p.roll, sx, 1 - Math.exp(-7 * dt)); p.yaw -= p.roll * BAT.turn * dt;
+    p.pitch = lerp(p.pitch, sy * BAT.maxPitch, 1 - Math.exp(-4 * dt));
+    if (p.pos.y > 34) p.pitch = Math.min(p.pitch, 0);
+    const v = BAT.speed * (p.carry ? 0.8 : 1) * (1 - p.pitch * 0.22), c = Math.cos(p.pitch);
+    const y0 = p.pos.y; if (this.slide(p, -Math.sin(p.yaw) * c * v * dt, Math.sin(p.pitch) * v * dt, -Math.cos(p.yaw) * c * v * dt, false)) { if (!this.bumpT || this.time - this.bumpT > 0.5) { this.shake = 0.25; sfx.hit(); this.bumpT = this.time; } p.pos.y += 5 * dt; }
+    if (p.pos.y < 0.5) p.pos.y = Math.max(0.5, y0);
+    p.blood -= (P.blood / BAT.duration) * dt;
+    this.camYaw += ang(p.yaw - this.camYaw) * (1 - Math.exp(-5 * dt)); this.camPitch = lerp(this.camPitch, -0.2 + p.pitch * 0.55, 1 - Math.exp(-4 * dt));
+    if (this.time - (this.flapT || 0) > 0.33) { this.flapT = this.time; sfx.flap(); }
+    if (p.blood <= 0) { p.blood = 0; this.unbat(); this.say('혈액이 바닥나 사람 모습으로 돌아왔습니다.'); }
+    for (const k of ['attack', 'dash', 'jump']) this.input.take(k);
+  }
+  walk(dt) {
+    const p = this.p, a = this.input.axis(), m = Math.hypot(a.x, a.y), s = Math.sin(this.camYaw), c = Math.cos(this.camYaw);
+    const wx = a.x * c - a.y * s, wz = -a.x * s - a.y * c, feeding = p.feedT > 0;
+    if (this.input.take('dash') && p.dashCd <= 0 && !feeding) {
+      if (p.carry) this.drop();
+      p.dashT = P.dashTime; p.dashCd = P.dashCooldown; p.inv = Math.max(p.inv, P.dashTime + 0.06);
+      const l = m > 0.1; p.dx = l ? wx / m : -Math.sin(p.yaw); p.dz = l ? wz / m : -Math.cos(p.yaw); sfx.dash(); this.fx.burst(p.pos.x, p.pos.y + 0.6, p.pos.z, '#7a1732', 8, 2);
+    }
+    if (this.input.take('jump') && p.ground && !feeding) { p.vel.y = P.jump; p.ground = false; sfx.jump(); }
+    if (this.input.take('attack') && p.atkCd <= 0 && !p.carry && !feeding) this.claw();
+    let vx = 0, vz = 0;
+    if (p.dashT > 0) { p.dashT -= dt; vx = p.dx * P.dashSpeed; vz = p.dz * P.dashSpeed; p.vel.y = 0; }
+    else if (!feeding) {
+      const sp = P.walk * (p.carry ? P.carryMul : 1) * (p.atkT < 0.2 ? 0.45 : 1); vx = wx * sp; vz = wz * sp;
+      if (m > 0.1 && p.atkT > 0.25) p.yaw = turnTo(p.yaw, yawOf(wx, wz), 13 * dt);
+      p.vel.y -= P.gravity * dt;
+    }
+    p.walkT += Math.hypot(vx, vz) * dt * 1.7; p.moving = Math.hypot(vx, vz) > 0.5;
+    p.landed = false; const vy = p.vel.y; this.slide(p, vx * dt, p.vel.y * dt, vz * dt);
+    p.ground = p.landed; if (p.landed) { if (vy < -14) { this.shake = 0.3; this.fx.burst(p.pos.x, p.pos.y, p.pos.z, '#7d7890', 10, 3); } p.vel.y = Math.max(p.vel.y, -1); if (p.vel.y < 0) p.vel.y = -1; }
+  }
+  claw() {
+    const p = this.p; p.atkCd = P.clawCooldown; p.atkT = 0; p.side *= -1; sfx.slash();
+    const foes = this.npcs.filter((n) => n.kind !== 'citizen' && !n.dead && n.pos.distanceTo(p.pos) < 5).sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
+    p.yaw = foes[0] ? yawOf(foes[0].pos.x - p.pos.x, foes[0].pos.z - p.pos.z) : p.moving ? p.yaw : this.camYaw; // 가까운 적 자동 조준
+    this.slash.visible = true; this.slash.position.set(p.pos.x, p.pos.y + 1.1, p.pos.z); this.slash.rotation.set(-Math.PI / 2 + 0.25 * p.side, p.yaw, 0);
+    for (const n of foes) {
+      const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z, d = Math.hypot(dx, dz);
+      if (d > P.clawRange || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 1.1) continue;
+      n.hp -= P.clawDamage; n.hitT = 0.18; n.kx = (dx / (d || 1)) * 7; n.kz = (dz / (d || 1)) * 7; p.blood = Math.min(P.blood, p.blood + P.clawBlood);
+      this.stop = 0.055; this.shake = 0.18; sfx.hit(); buzz(20); this.fx.burst(n.pos.x, n.pos.y + 1.2, n.pos.z, '#c3183a', 9, 4);
+      if (n.kind === 'hunter' && n.state === 'walk') this.alert(n);
+      if (n.hp <= 0) this.kill(n);
+    }
+  }
+  kill(n) {
+    n.dead = true; n.state = 'dead'; n.timer = 0; n.mark.visible = false; if (n.bar) n.bar.visible = false; if (n.halo) n.halo.visible = false; this.kills++;
+    this.p.blood = P.blood; this.say(n.kind === 'hunter' ? '사냥꾼을 쓰러뜨렸습니다. 혈액이 가득 찼습니다.' : '은십자가의 빛이 꺼졌습니다. 혈액이 가득 찼습니다.');
+  }
+
+  /* ---------- 납치와 흡혈 ---------- */
+  nearest() {
+    const p = this.p; let b = null, bd = FEED.range + (p.fly ? 1.2 : 0);
+    for (const n of this.npcs) if (n.kind === 'citizen' && !n.dead && n.state !== 'held') { const d = Math.hypot(n.pos.x - p.pos.x, n.pos.z - p.pos.z), y = Math.abs(n.pos.y - p.pos.y); if (d < bd && y < (p.fly ? 2.6 : 1.8)) { bd = d; b = n; } }
+    return b;
+  }
+  drop() { const n = this.p.carry; if (!n) return; this.p.carry = null; this.p.feedT = 0; n.state = 'fall'; n.vy = 0; n.timer = 0; }
+  feed(dt) {
+    const p = this.p, tap = this.input.take('feed'), hold = this.input.held.has('feed');
+    this.target = p.carry ? null : this.nearest();
+    if (tap && !p.carry && this.target) {
+      p.carry = this.target; this.target.state = 'held'; this.target.mark.visible = false; sfx.grab(); buzz(25); this.needUp = true;
+      this.tip('carry', '납치 성공! 어두운 곳으로 옮긴 뒤 [흡혈]을 길게 누르세요. 불빛 아래면 들킵니다.', 5);
+    }
+    if (!hold) this.needUp = false;
+    if (p.carry && hold && !this.needUp && !p.fly && p.ground) {
+      if (p.feedT === 0) { this.gulp = 0; if (this.inLight(p.pos)) { sfx.scream(); this.noise(p.pos, 45); this.say('불빛 아래에서 들켰습니다!', 2.2, true); } }
+      p.feedT += dt; if ((this.gulp -= dt) <= 0) { this.gulp = 0.38; sfx.gulp(); buzz(15); this.fx.burst(p.pos.x - Math.sin(p.yaw) * 0.5, p.pos.y + 1.5, p.pos.z - Math.cos(p.yaw) * 0.5, '#d01a3c', 4, 2, 0.1); }
+      if (p.feedT >= FEED.time) this.fedOne();
+    } else p.feedT = 0;
+  }
+  fedOne() {
+    const p = this.p, n = p.carry; p.carry = null; p.feedT = 0; this.needUp = true; n.dead = true; n.state = 'dead'; n.timer = 0; n.vy = 0;
+    this.fed++; p.hp = Math.min(P.hp, p.hp + FEED.hp); p.blood = Math.min(P.blood, p.blood + FEED.blood);
+    if (this.fed === FEED.goal) { this.open = true; this.coffin.beam.visible = true; sfx.bell(3); this.say('관이 열렸습니다. 해가 뜨기 전에 돌아가세요. 더 마시면 추가 점수입니다.', 5); }
+    else if (this.fed < FEED.goal) this.say(`흡혈 완료. ${FEED.goal - this.fed}명 남았습니다.`);
+    else this.say('추가 흡혈! 이제 돌아갈 시간을 확인하세요.');
+  }
+
+  /* ---------- NPC ---------- */
+  noise(pos, rad) { for (const n of this.npcs) if (n.kind === 'hunter' && !n.dead && n.pos.distanceTo(pos) < rad) { if (n.state === 'walk') this.alert(n); n.last = pos.clone(); } }
+  alert(n) { n.state = 'chase'; n.timer = 0; n.last = this.p.pos.clone(); sfx.alert(); this.tip('hunter', '사냥꾼이 쫓아옵니다! 머리 위 표시가 붉어지면 대시로 피하고 반격하세요.', 4.5); }
+  sees(n, dist, fov) {
+    const p = this.p, dx = p.pos.x - n.pos.x, dz = p.pos.z - n.pos.z, d = Math.hypot(dx, dz);
+    if (d > dist || Math.abs(ang(yawOf(dx, dz) - n.yaw)) > fov) return false;
+    return this.col.clear(this.eye(n), this.eye(p, p.fly ? 0.4 : 1.4));
+  }
+  nextNode(n, toward) {
+    const [x, z] = n.node, opts = [];
+    for (const [a, b] of [[24, 0], [-24, 0], [0, 24], [0, -24]]) if (Math.abs(x + a) <= 48 && Math.abs(z + b) <= 48) opts.push([x + a, z + b]);
+    if (toward) { opts.push([x, z]); opts.sort((a, b) => Math.hypot(a[0] - toward.x, a[1] - toward.z) - Math.hypot(b[0] - toward.x, b[1] - toward.z)); return opts[0]; }
+    const o = opts.filter((q) => !n.prev || q[0] !== n.prev[0] || q[1] !== n.prev[1]);
+    return (o.length ? o : opts)[Math.floor(Math.random() * (o.length || opts.length))];
+  }
+  go(n, x, z, sp, dt) {
+    const dx = x - n.pos.x, dz = z - n.pos.z, d = Math.hypot(dx, dz);
+    if (d < 0.6) return true;
+    n.yaw = turnTo(n.yaw, yawOf(dx, dz), 7 * dt);
+    let mx = dx / d, mz = dz / d;
+    if (n.stuck > 0) { n.stuck -= dt; const s = n.sSide || 1; [mx, mz] = [mx * 0.2 - mz * s, mz * 0.2 + mx * s]; }
+    if (this.slide(n, mx * sp * dt, 0, mz * sp * dt) && n.stuck <= 0) { n.stuck = 0.5; n.sSide = n.sSide === 1 ? -1 : 1; }
+    n.t += sp * dt * 1.8; n.moving = true; return false;
+  }
+  roam(n, sp, dt, toward) {
+    if (n.wait > 0 && !toward) { n.wait -= dt; return; }
+    // 두 칸 옆에서 밀려났다면 가장 가까운 교차로부터 다시 시작
+    if (this.go(n, n.node[0] + n.off, n.node[1] + n.off * 0.7, sp, dt)) { const nx = this.nextNode(n, toward); n.prev = n.node; n.node = nx; if (!toward && Math.random() < 0.3) n.wait = 1 + Math.random() * 3; }
+  }
+  snap(n) { const f = (v) => NODES.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)); n.node = [f(n.pos.x), f(n.pos.z)]; n.prev = null; }
+  npc(n, dt) {
+    const p = this.p, m = n.m; n.moving = false; n.timer += dt; n.hitT -= dt;
+    const d = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z);
+    if (n.kx || n.kz) { this.slide(n, n.kx * dt, 0, n.kz * dt); const k = Math.exp(-9 * dt); n.kx *= k; n.kz *= k; if (Math.hypot(n.kx, n.kz) < 0.2) n.kx = n.kz = 0; }
+    if (n.state === 'held') {
+      const f = p.fly ? 0 : 0.62; n.pos.set(p.pos.x - Math.sin(p.yaw) * f, p.fly ? p.pos.y - 1.7 : p.pos.y + 0.12, p.pos.z - Math.cos(p.yaw) * f); n.yaw = p.yaw;
+      m.armL.rotation.x = m.armR.rotation.x = p.feedT > 0 ? 0.2 : 2.4 + Math.sin(this.time * 14) * 0.4; m.legL.rotation.x = Math.sin(this.time * 12) * (p.feedT > 0 ? 0.1 : 0.5); m.legR.rotation.x = -m.legL.rotation.x; m.head.rotation.z = p.feedT > 0 ? 0.6 : 0;
+      m.g.position.copy(n.pos); m.g.rotation.y = n.yaw; m.g.visible = !(p.fly && p.pos.y < 1.2); return;
+    }
+    m.g.visible = true;
+    // 낙하
+    n.vy -= 20 * dt; n.landed = false; this.slide(n, 0, n.vy * dt, 0); if (n.landed) n.vy = 0;
+    if (n.dead) {
+      m.b.rotation.x = Math.min(Math.PI / 2, m.b.rotation.x + dt * 5); m.b.position.y = 0.2; m.head.rotation.z = 0;
+      if (n.timer > 3) { this.fx.burst(n.pos.x, 0.3, n.pos.z, '#4a4458', 16, 2.5, 0.2); this.level.remove(m.g); n.gone = true; }
+      m.g.position.copy(n.pos); return;
+    }
+    if (n.kind === 'citizen') {
+      if (n.state === 'fall') { if (n.landed) { n.state = 'flee'; n.timer = 0; this.snap(n); sfx.scream(); this.noise(n.pos, 30); } }
+      else if (n.state === 'walk') {
+        this.roam(n, 1.9, dt);
+        const scary = p.carry || p.feedT > 0;
+        if (!p.fly && ((scary && this.sees(n, 14, 1.1)) || (d < (this.inLight(p.pos) ? 7 : 4.2) && this.sees(n, 7, 0.95)))) { n.state = 'flee'; n.timer = 0; this.snap(n); sfx.scream(); this.noise(n.pos, 34); }
+      } else if (n.state === 'flee') {
+        const ax = n.pos.x + (n.pos.x - p.pos.x) * 4, az = n.pos.z + (n.pos.z - p.pos.z) * 4; this.roam(n, 4.6, dt, { x: ax, z: az });
+        if (n.timer > 7) { n.state = 'walk'; n.wait = 0.5; }
+      }
+      n.mark.visible = d < 46 && !p.carry; n.mark.material.color.set(n.state === 'flee' ? 0xffd23f : 0xff3350); const k = clamp(d / 22, 0.8, 1.9) * 0.3; n.mark.scale.set(k, k, 1);
+      if (n === this.target) n.mark.scale.multiplyScalar(1.7);
+    } else if (n.kind === 'hunter') this.hunter(n, d, dt);
+    else {
+      const saw = d < PRIEST.crossRange * 0.8 && this.sees(n, PRIEST.crossRange * 0.8, 1.2);
+      if (saw) n.yaw = turnTo(n.yaw, yawOf(p.pos.x - n.pos.x, p.pos.z - n.pos.z), 1.5 * dt); else this.roam(n, PRIEST.walk, dt);
+      n.halo.material.opacity = 0.65 + Math.sin(this.time * 5) * 0.15;
+    }
+    const lift = n.kind === 'citizen' && n.state === 'flee';
+    if (n.kind === 'priest') { const s = n.moving ? Math.sin(n.t) * 0.4 : 0; m.legL.rotation.x = s; m.legR.rotation.x = -s; }
+    else { swing(m, n.t, n.moving ? (lift ? 0.9 : 0.55) : 0); if (lift) m.armL.rotation.x = m.armR.rotation.x = 2.7; if (n.kind === 'hunter') m.armR.rotation.x = n.arm ?? m.armR.rotation.x; }
+    if (n.bar) { n.bar.visible = n.hp < n.max; n.bar.scale.set((1.1 * n.hp) / n.max, 0.11, 1); }
+    m.g.position.copy(n.pos); m.g.rotation.y = n.yaw;
+    const red = n.hitT > 0 ? 1.12 : n.state === 'windup' ? 1 + Math.sin(this.time * 40) * 0.05 : 1; m.g.scale.setScalar(red);
+  }
+  hunter(n, d, dt) {
+    const p = this.p, near = Math.abs(p.pos.y - n.pos.y) < 1.6; n.arm = undefined; n.mark.visible = n.state !== 'walk'; n.mark.material.color.set(n.state === 'windup' ? 0xff2038 : 0xffd23f);
+    n.mark.scale.setScalar(n.state === 'windup' ? 0.7 : 0.34);
+    const sight = p.fly ? 11 : this.inLight(p.pos) ? H.sightLit : H.sight;
+    if (n.state === 'walk') { this.roam(n, H.walk, dt); if (this.sees(n, sight, 1.0)) this.alert(n); return; }
+    if (n.state === 'chase') {
+      const saw = this.sees(n, sight * 1.3, 3.2); if (saw) { n.last = p.pos.clone(); n.timer = 0; }
+      if (n.timer > H.lose) { n.state = 'walk'; n.nav = false; this.snap(n); return; }
+      if (saw && d < H.range - 0.5 && near) { n.state = 'windup'; n.timer = 0; return; }
+      if (saw) { n.nav = false; if (d > 1.3) this.go(n, p.pos.x, p.pos.z, H.chase, dt); }
+      else { if (!n.nav) { n.nav = true; this.snap(n); } if (Math.hypot(n.last.x - n.pos.x, n.last.z - n.pos.z) < 11) this.go(n, n.last.x, n.last.z, H.chase, dt); else this.roam(n, H.chase, dt, n.last); }
+      return;
+    }
+    if (n.state === 'windup') { // 예고 동작: 대시로 피할 시간
+      n.arm = 2.6; n.yaw = turnTo(n.yaw, yawOf(p.pos.x - n.pos.x, p.pos.z - n.pos.z), 3 * dt);
+      if (n.timer > H.windup) {
+        n.state = 'recover'; n.timer = 0; sfx.slash(); n.kx = -Math.sin(n.yaw) * 6; n.kz = -Math.cos(n.yaw) * 6;
+        const a = Math.abs(ang(yawOf(p.pos.x - n.pos.x, p.pos.z - n.pos.z) - n.yaw));
+        if (d < H.range && near && a < 0.9 && p.inv <= 0) { const dark = !this.inLight(n.pos); this.hurt(H.damage * (dark ? H.darkMul : 1), n, '사냥꾼의 말뚝에 쓰러졌습니다.'); }
+      }
+      return;
+    }
+    n.arm = 1.5; if (n.timer > H.recover) { n.state = 'chase'; n.timer = 0; }
+  }
+  hurt(v, n, why) {
+    const p = this.p; p.hp -= v; p.inv = 0.7; this.hurtI = 1; this.shake = 0.5; this.stop = 0.07; this.lastHit = why; sfx.hurt(); buzz(80); this.fx.burst(p.pos.x, p.pos.y + 1.1, p.pos.z, '#c3183a', 14, 5);
+    const l = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z) || 1; p.dx = ((p.pos.x - n.pos.x) / l) * 0.45; p.dz = ((p.pos.z - n.pos.z) / l) * 0.45; p.dashT = 0.14; this.drop();
+  }
+
+  /* ---------- 십자가, 햇빛 ---------- */
+  dangers(dt) {
+    const p = this.p, q = new THREE.Vector3(); let on = 0;
+    this.cam.updateMatrixWorld();
+    for (const n of this.npcs) if (n.kind === 'priest' && !n.dead) {
+      const a = v3(n.pos.x - Math.sin(n.yaw) * 0.62, n.pos.y + 1.4, n.pos.z - Math.cos(n.yaw) * 0.62), d = a.distanceTo(p.pos);
+      if (d > PRIEST.crossRange) continue;
+      if (Math.abs(ang(yawOf(p.pos.x - n.pos.x, p.pos.z - n.pos.z) - n.yaw)) > 1.7) continue; // 등 뒤는 안전
+      q.copy(a).project(this.cam); if (q.z > 1 || Math.abs(q.x) > 0.92 || Math.abs(q.y) > 0.95) continue; // 화면(시야) 안에 있을 때만
+      if (this.col.clear(this.eye(p, 1.4), a) && this.col.clear(this.cam.position, a)) on = Math.max(on, 1 - (d / PRIEST.crossRange) * 0.45);
+    }
+    this.crossI = lerp(this.crossI, on, 1 - Math.exp(-(on ? 7 : 4) * dt));
+    if (on) { p.hp -= PRIEST.crossDamage * on * dt; this.lastHit = '은십자가의 빛에 타버렸습니다.'; if (this.time - (this.crT || 0) > 0.28) { this.crT = this.time; sfx.cross(); buzz(12); } this.tip('cross', '은십자가다! 시선을 돌리세요. 등 뒤에서는 공격할 수 있습니다.', 4); }
+    const left = this.st.night - this.t; let burn = 0;
+    if (left < SUN.warnAt && !this.warned) { this.warned = true; sfx.bell(2); this.say('곧 해가 뜹니다. 관으로 돌아가세요!', 4, true); }
+    if (left <= 0) {
+      if (!this.dawn) { this.dawn = true; this.say('해가 떴습니다! 그늘에 숨어 관까지 이동하세요.', 4, true); }
+      const s = this.sunDir, e = this.eye(p, 1.2); if (this.col.ray(e.x, e.y, e.z, s.x, s.y, s.z, 120) >= 120) burn = 1;
+      if (burn) { p.hp -= SUN.damage * dt; this.lastHit = '햇빛에 재가 되었습니다.'; this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#ff9a3c', 1, 3, 0.16); if (this.time - (this.buT || 0) > 0.22) { this.buT = this.time; sfx.burn(); } }
+    } else this.dawn = false;
+    this.sunI = lerp(this.sunI, burn, 1 - Math.exp(-6 * dt)); this.hurtI = Math.max(0, this.hurtI - dt * 2);
+    if (p.hp < 30 && this.time - this.beat > 0.85) { this.beat = this.time; sfx.heart(); }
+  }
+  coffinCheck(dt) {
+    const c = this.world.coffin, p = this.p, d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
+    this.lidT = clamp(this.lidT + (this.open ? dt : -dt), 0, 1); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3;
+    this.coffin.beam.material.opacity = 0.22 + Math.sin(this.time * 3) * 0.08;
+    if (this.open && d < 2.4 && p.pos.y < 3 && !p.carry) this.finish(true);
+    else if (!this.open && d < 2.6 && this.t > 5) this.tip('shut', `관은 ${FEED.goal}명을 흡혈해야 열립니다.`, 3);
+  }
+
+  updateSky() {
+    const k = clamp(this.t / this.st.night, 0, 1); let i = 0; while (i < SKY.length - 2 && k > SKY[i + 1][0]) i++;
+    const a = SKY[i], b = SKY[i + 1], f = clamp((k - a[0]) / (b[0] - a[0]), 0, 1), u = this.shared.blockMat.uniforms;
+    this.skyU.a.value.lerpColors(a[1], b[1], f); this.skyU.b.value.lerpColors(a[2], b[2], f); u.sky.value.lerpColors(a[3], b[3], f).multiplyScalar(1.15); u.fogC.value.copy(this.skyU.b.value); this.scene.fog.color.copy(this.skyU.b.value);
+    const day = clamp((k - 0.85) / 0.15, 0, 1); this.stars.material.opacity = 1 - day; this.hemi.intensity = 2.2 + day * 1.2; this.sunL.color.setRGB(0.8 + day * 0.2, 0.84, 1 - day * 0.4);
+    const el = lerp(-0.12, 0.42, day) + Math.max(0, this.t - this.st.night) * 0.006; this.sunDir = v3(Math.cos(el) * 0.92, Math.sin(el), -Math.cos(el) * 0.39).normalize();
+    this.sun.position.copy(this.sunDir).multiplyScalar(260); this.sun.visible = day > 0; const me = lerp(0.95, 0.1, k); this.moon.position.set(-Math.cos(me) * 0.6, Math.sin(me), Math.cos(me) * 0.8).multiplyScalar(260);
+    for (const m of [this.sun, this.moon]) m.lookAt(this.sky.position);
+  }
+
+  /* ---------- 카메라, 자세, 화면 ---------- */
+  placeCamera(dt) {
+    const p = this.p, c = Math.cos(this.camPitch), f = v3(-Math.sin(this.camYaw) * c, Math.sin(this.camPitch), -Math.cos(this.camYaw) * c), e = this.eye(p, p.fly ? 1.1 : 2.45);
+    const want = p.fly ? 7 : p.carry ? 5 : 5.6, hit = this.col.ray(e.x, e.y, e.z, -f.x, -f.y, -f.z, want + 0.4) - 0.4;
+    this.camD = hit < this.camD ? Math.max(0.6, hit) : lerp(this.camD, Math.min(want, hit), 1 - Math.exp(-5 * dt));
+    this.cam.position.copy(e).addScaledVector(f, -this.camD); this.cam.position.y = Math.max(0.35, this.cam.position.y);
+    if (this.shake > 0) { this.shake -= dt; const s = Math.max(0, this.shake) * 0.35; this.cam.position.x += (Math.random() - 0.5) * s; this.cam.position.y += (Math.random() - 0.5) * s; }
+    this.cam.rotation.set(this.camPitch, this.camYaw, p.fly ? -p.roll * 0.22 : 0, 'YXZ'); this.sky.position.copy(this.cam.position);
+  }
+  pose(dt) {
+    const p = this.p, b = p.body, t = p.bat; b.g.visible = !p.fly && this.camD > 1.1; t.g.visible = p.fly;
+    if (p.fly) {
+      t.g.position.copy(p.pos); t.g.position.y += 0.45; t.g.rotation.set(p.pitch * 0.8, p.yaw, -p.roll * 0.75, 'YXZ');
+      const w = Math.sin(this.time * (p.pitch > 0.1 ? 24 : 17)) * (p.pitch < -0.35 ? 0.2 : 0.75); t.l.a.rotation.z = -w; t.r.a.rotation.z = w; t.l.b.rotation.z = -w * 0.7; t.r.b.rotation.z = w * 0.7;
+    } else {
+      b.g.position.copy(p.pos); b.g.rotation.y = p.yaw; swing(b, p.walkT, p.moving && p.ground ? 0.75 : 0);
+      if (!p.ground) { b.armL.rotation.z = -0.5; b.armR.rotation.z = 0.5; } else b.armL.rotation.z = b.armR.rotation.z = 0;
+      if (p.atkT < 0.22) (p.side > 0 ? b.armR : b.armL).rotation.x = 2.3 - (p.atkT / 0.22) * 2;
+      if (p.carry) b.armL.rotation.x = b.armR.rotation.x = 1.45;
+      b.head.rotation.x = p.feedT > 0 ? -0.35 + Math.sin(this.time * 9) * 0.08 : 0;
+      b.b.rotation.x = p.dashT > 0 ? -0.35 : 0; b.cape.rotation.x = lerp(b.cape.rotation.x, p.dashT > 0 ? 1.2 : !p.ground ? 1 : p.moving ? 0.5 + Math.sin(this.time * 9) * 0.07 : 0.07, 1 - Math.exp(-9 * dt));
+      b.g.visible = b.g.visible && !(p.inv > 0 && p.dashT <= 0 && Math.sin(this.time * 45) > 0.3);
+    }
+    if (this.slash.visible) { const k = p.atkT / 0.16; this.slash.material.opacity = 1 - k; this.slash.scale.setScalar(0.85 + k * 0.4); if (k >= 1) this.slash.visible = false; }
+  }
+  hud() {
+    const p = this.p, w = this.world.coffin, c = v3(w.x, 1.6, w.z), d = Math.hypot(w.x - p.pos.x, w.z - p.pos.z), v = c.clone().applyMatrix4(this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert()), q = c.project(this.cam);
+    let x = q.x, y = q.y; if (v.z > 0) { x = x > 0 ? -1 : 1; y = 0; }
+    this.ui.hud({ hp: clamp(p.hp / P.hp, 0, 1), blood: p.blood / P.blood, k: clamp(this.t / this.st.night, 0, 1), left: this.st.night - this.t, fed: this.fed, goal: FEED.goal, open: this.open, fly: p.fly, carry: !!p.carry, target: !!this.target, lit: this.inLight(p.pos), feed: p.feedT / FEED.time, dash: p.dashCd <= 0,
+      cross: this.crossI, hurt: this.hurtI, sun: this.sunI, mx: clamp((x + 1) / 2, 0.07, 0.93), my: clamp((1 - y) / 2, 0.24, 0.6), dist: Math.round(d), inside: d < 3 });
+  }
+  finish(win, why) {
+    if (this.mode !== 'play') return; this.mode = 'over'; this.won = win; this.overT = 0; const p = this.p; if (p.carry) this.drop();
+    p.fly = false; p.bat.g.visible = false; p.body.g.visible = false;
+    if (win) sfx.win(); else { sfx.lose(); buzz(250); this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#3a3344', 50, 5, 0.22); this.fx.burst(p.pos.x, p.pos.y + 1, p.pos.z, '#c3183a', 20, 5); }
+    const left = Math.max(0, this.st.night - this.t), extra = Math.max(0, this.fed - FEED.goal);
+    this.result = { win, why, left, fed: this.fed, extra, kills: this.kills, hp: Math.max(0, Math.round(p.hp)), score: win ? Math.round(1000 + left * 10 + extra * 500 + this.kills * 300 + p.hp * 5) : 0, last: this.si === STAGES.length - 1 };
+  }
+  outro(dt) {
+    this.overT += dt;
+    if (this.won) { this.lidT = Math.max(0, this.lidT - dt * 1.2); this.coffin.lid.position.x = this.lidT * 1.5; this.coffin.lid.rotation.z = -this.lidT * 0.7; this.coffin.lid.position.y = 0.86 - this.lidT * 0.3; }
+    if (this.overT > 1.5 && this.result) { const r = this.result; this.result = null; this.ui.end(r); }
+  }
+}
