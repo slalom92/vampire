@@ -1,7 +1,21 @@
 import { opt } from './input.js';
+import { Music } from './music.js';
 let ac = null;
-export function unlock() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch { ac = null; } }
-function tone(f0, f1, dur, type = 'square', vol = 0.08, delay = 0) {
+let music = null, mood = [0, 0, 'vampire', 1], comp = null;
+export function unlock() {
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running' && !document.hidden) ac.resume();
+    if (!music) { comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.connect(ac.destination); music = new Music(ac, comp); setInterval(tick, 250); tick(); }
+  } catch { ac = null; }
+}
+function tick() { if (!music || ac.state !== 'running') return; if (music.next < ac.currentTime) music.next = ac.currentTime + 0.1; music.set(opt.music * mood[3] * duck, mood[0], mood[1], mood[2]); if (opt.music > 0) music.schedule(ac.currentTime + 1.4); }
+// 게임 상황을 음악에 알린다: 위험도, 새벽이 가까운 정도, 진영, 음량 배율
+let duck = 1; export const setDuck = (v) => { duck = v; tick(); };
+export const setMood = (danger, dawn, side, duck) => { mood = [danger, dawn, side, duck]; };
+// 다른 앱이나 탭으로 가면 소리를 멈춘다
+document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
+for (const e of ['pointerup', 'keydown']) addEventListener(e, unlock); // 브라우저는 첫 터치 뒤에만 소리를 허용한다
+export function tone(f0, f1, dur, type = 'square', vol = 0.08, delay = 0) {
   if (!ac || !opt.sound) return;
   const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
   o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
@@ -16,6 +30,7 @@ function noise(dur, freq, vol = 0.12) {
   s.buffer = b; f.type = 'bandpass'; f.frequency.value = freq; g.gain.value = vol; s.connect(f).connect(g).connect(ac.destination); s.start();
 }
 export const sfx = {
+  tick: () => noise(0.04, 6000, 0.1),
   shot: () => { noise(0.22, 1500, 0.5); tone(170, 45, 0.2, 'square', 0.14); },
   slash: () => noise(0.12, 2600, 0.2), hit: () => { noise(0.1, 700, 0.35); tone(180, 60, 0.12, 'square', 0.1); },
   hurt: () => tone(240, 70, 0.25, 'sawtooth', 0.12), dash: () => noise(0.18, 1200, 0.16), jump: () => tone(220, 380, 0.1, 'triangle', 0.07),

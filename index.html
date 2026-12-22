@@ -53,7 +53,7 @@
       <div class="job"><button data-w="stake"><strong>쇠말뚝</strong><span>근접 · 받아치고 처형</span></button><button data-w="gun"><strong>은탄환총</strong><span>원거리 · 6발 후 재장전</span></button></div>
       <p id="roster"></p>
     </div>
-    <div class="go"><div class="stages" id="stages"></div><button id="play" class="main">밤을 시작하기</button></div>
+    <div class="go"><div class="stages" id="stages"></div><button id="arcB">미니게임</button><button id="play" class="main">밤을 시작하기</button></div>
     <div class="howto" id="howto"></div>
     <p id="gyroNote" hidden>지금 화면에서는 자이로를 쓸 수 없습니다. 이 링크를 Chrome이나 Safari에서 열면 켜집니다.</p>
     <div class="opts" data-opts></div>
@@ -62,6 +62,19 @@
 </div>
 
 <div id="build" hidden>마을에 밤을 드리우는 중…</div>
+
+<div id="arcade" class="screen" hidden><div class="in">
+  <h2>미니게임</h2>
+  <p class="lead">혼자 연습하거나, 한 기기에서 둘이 겨룰 수 있습니다. 전투에 나올 게임도 고르세요.</p>
+  <div class="stages" id="arcLv"></div>
+  <div class="arc" id="arcL"></div>
+  <div class="row"><button id="arcBack">처음으로</button></div>
+</div></div>
+
+<div id="duel" hidden>
+  <div id="dCard"></div>
+  <div id="dPlay" hidden><div id="dTop"><b id="dName"></b><div id="dGoal"><i></i></div><span id="dScore"></span><span id="dTime"></span><button id="dQuit"></button></div><div id="dStage"></div></div>
+</div>
 
 <div id="levelup" class="screen" hidden><div class="in">
   <h2 id="luT"></h2><p class="lead">함께할 동료를 고르세요. 쓰러진 동료는 다시 돌아오지 않습니다.</p>

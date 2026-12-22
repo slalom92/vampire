@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { STAGES, PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN } from './config.js';
+import { STAGES, PLAYER as P, BAT, FEED, HUNTER as H, PRIEST, SUN, DUEL } from './config.js';
 import { buildWorld, animateWorld, plantMaterial, flyMaterial, NODES } from './world.js';
 import { blockMaterial, MOON_DIR, SUN_DIR } from './blocks.js';
 import { blockTextures, glowTexture, mistTexture, moonTexture, plantTexture } from './textures.js';
@@ -8,7 +8,7 @@ import { Post, QUALITY, makeClouds, makeHills } from './gfx.js';
 import { rng } from './util.js';
 import { opt } from './input.js';
 import { Hunt } from './hunt.js';
-import { sfx, buzz } from './audio.js';
+import { sfx, buzz, setMood } from './audio.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
 const ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -150,12 +150,19 @@ export class Game {
   eye(e, h = 1.5) { return v3(e.pos.x, e.pos.y + h, e.pos.z); }
 
   /* ---------- 매 프레임 ---------- */
+  // 쫓기거나 십자가에 노출되면 음악이 긴장된다
+  mood() {
+    const m = this.mode, calm = ['walk', 'prey', 'dead', 'held', 'fall', 'flee'], p = this.p.pos; let k = 0;
+    if (m === 'play') { if (this.npcs.some((n) => n.kind !== 'citizen' && n.kind !== 'mate' && !n.dead && !calm.includes(n.state) && n.pos.distanceTo(p) < 34)) k = 0.85; k = Math.max(k, this.crossI, this.p.hp < 30 ? 1 : 0); }
+    setMood(k, m === 'play' ? clamp((this.t - this.st.night + 35) / 35, 0, 1) : 0, m === 'menu' ? 'vampire' : this.side, m === 'pause' || m === 'pick' || m === 'duel' ? 0.4 : m === 'over' ? 0.55 : 1);
+  }
   frame(dt) {
-    this.time += dt;
+    this.time += dt; if ((this.moodT = (this.moodT || 0) - dt) <= 0) { this.moodT = 0.25; this.mood(); }
     if (this.mode === 'play') { if (this.stop > 0) this.stop -= dt; else this.update(dt); }
     else if (this.mode === 'menu') this.menuCam();
     else if (this.mode === 'over') this.outro(dt);
     this.fx.update(this.mode === 'pause' ? 0 : dt);
+    if (this.mode === 'duel') return; // 대결 중에는 뒤 화면을 멈춰 배터리를 아낀다
     this.lights(); this.draw();
   }
   menuCam() {
@@ -243,6 +250,7 @@ export class Game {
     for (const n of foes) {
       const dx = n.pos.x - p.pos.x, dz = n.pos.z - p.pos.z, d = Math.hypot(dx, dz);
       if (d > P.clawRange || Math.abs(ang(yawOf(dx, dz) - p.yaw)) > 1.1) continue;
+      if (this.mini && n.kind === 'hunter') { this.duel(n, n.state === 'walk'); return; }
       n.hp -= P.clawDamage; n.hitT = 0.18; n.kx = (dx / (d || 1)) * 7; n.kz = (dz / (d || 1)) * 7; p.blood = Math.min(P.blood, p.blood + P.clawBlood);
       this.stop = 0.055; this.shake = 0.18; sfx.hit(); buzz(20); this.fx.burst(n.pos.x, n.pos.y + 1.2, n.pos.z, '#c3183a', 9, 4);
       if (n.kind === 'hunter' && n.state === 'walk') this.alert(n);
@@ -285,7 +293,7 @@ export class Game {
 
   /* ---------- NPC ---------- */
   noise(pos, rad) { for (const n of this.npcs) if (n.kind === 'hunter' && !n.dead && n.pos.distanceTo(pos) < rad) { if (n.state === 'walk') this.alert(n); n.last = pos.clone(); } }
-  alert(n) { n.state = 'chase'; n.timer = 0; n.last = this.p.pos.clone(); sfx.alert(); this.tip('hunter', '사냥꾼이 쫓아옵니다! 머리 위 표시가 붉어지면 대시로 피하고 반격하세요.', 4.5); }
+  alert(n) { n.state = 'chase'; n.timer = 0; n.last = this.p.pos.clone(); sfx.alert(); this.tip('hunter', this.mini ? '사냥꾼이 쫓아옵니다! 붙잡히면 대결이 시작됩니다. 어둠 속에서 기습하면 유리합니다.' : '사냥꾼이 쫓아옵니다! 머리 위 표시가 붉어지면 대시로 피하고 반격하세요.', 4.5); }
   sees(n, dist, fov) {
     const p = this.p, dx = p.pos.x - n.pos.x, dz = p.pos.z - n.pos.z, d = Math.hypot(dx, dz);
     if (d > dist || Math.abs(ang(yawOf(dx, dz) - n.yaw)) > fov) return false;
@@ -367,6 +375,7 @@ export class Game {
     if (n.state === 'chase') {
       const saw = this.sees(n, sight * 1.3, 3.2); if (saw) { n.last = p.pos.clone(); n.timer = 0; }
       if (n.timer > H.lose) { n.state = 'walk'; n.nav = false; this.snap(n); return; }
+      if (this.mini && saw && d < H.range && near) { if (p.inv <= 0 && !p.fly) this.duel(n, false); return; }
       if (saw && d < H.range - 0.5 && near) { n.state = 'windup'; n.timer = 0; return; }
       if (saw) { n.nav = false; if (d > 1.3) this.go(n, p.pos.x, p.pos.z, H.chase, dt); }
       else { if (!n.nav) { n.nav = true; this.snap(n); } if (Math.hypot(n.last.x - n.pos.x, n.last.z - n.pos.z) < 11) this.go(n, n.last.x, n.last.z, H.chase, dt); else this.roam(n, H.chase, dt, n.last); }
@@ -386,6 +395,16 @@ export class Game {
   hurt(v, n, why) {
     const p = this.p; p.hp -= v; p.inv = 0.7; this.hurtI = 1; this.shake = 0.5; this.stop = 0.07; this.lastHit = why; sfx.hurt(); buzz(80); this.fx.burst(p.pos.x, p.pos.y + 1.1, p.pos.z, '#c3183a', 14, 5);
     const l = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z) || 1; p.dx = ((p.pos.x - n.pos.x) / l) * 0.45; p.dz = ((p.pos.z - n.pos.z) / l) * 0.45; p.dashT = 0.14; this.drop();
+  }
+
+  /* ---------- 미니게임 대결 (뱀파이어 쪽) ---------- */
+  get mini() { return opt.fight !== 'action'; }
+  duel(n, first) {
+    if (this.mode !== 'play' || n.dead || this.p.fly) return; if (this.p.carry) this.drop();
+    const lit = this.inLight(n.pos), notes = [[lit ? '사냥꾼이 불빛 아래 있음: 목표 +25%' : '어둠이 내 편: 목표 −15%', !lit]]; let f = lit ? DUEL.dark : DUEL.lit; if (first) { f *= DUEL.first; notes.push(['기습: 목표 −15%', true]); }
+    this.mode = 'duel'; this.ui.duel({ side: 'vampire', me: '뱀파이어', foe: '사냥꾼', level: Math.min(3, this.si), factor: f, notes, winText: '사냥꾼을 쓰러뜨리고 혈액을 가득 채웁니다.', loseText: '상처를 입었습니다. 사냥꾼이 숨을 고르는 사이 달아나세요.' }, (won) => {
+      this.mode = 'play'; const p = this.p; if (won) { n.hp = 0; this.fx.burst(n.pos.x, n.pos.y + 1.2, n.pos.z, '#c3183a', 26, 5); this.kill(n); p.inv = 1; } else { this.hurt(DUEL.loss, n, '사냥꾼과의 대결에서 졌습니다.'); p.inv = DUEL.safe; n.state = 'recover'; n.timer = -DUEL.safe; }
+    });
   }
 
   /* ---------- 십자가, 햇빛 ---------- */

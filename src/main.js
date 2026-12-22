@@ -1,8 +1,10 @@
 import './style.css';
+import './duel.css';
 import { Game } from './game.js';
 import { Input, opt, saveOpt } from './input.js';
-import { STAGES, MATES } from './config.js';
+import { STAGES, MATES, MINI } from './config.js';
 import { hero } from './hunt.js';
+import { battle, practice, versus, IDS, enabled, _cur } from './duel.js';
 import { unlock } from './audio.js';
 
 const $ = (s) => document.querySelector(s), show = (s, v) => { $(s).hidden = !v; };
@@ -34,6 +36,7 @@ const ui = {
     set($('#fx-cross'), 'opacity', s.cross.toFixed(2)); set($('#fx-hurt'), 'opacity', Math.max(s.hurt, s.hp < 0.3 ? 0.45 : 0).toFixed(2)); set($('#fx-sun'), 'opacity', s.sun.toFixed(2));
     const k = $('#mark'); set(k, 'visibility', s.inside ? 'hidden' : 'visible'); set(k, 'transform', `translate(${(s.mx * innerWidth).toFixed(0)}px,${(s.my * innerHeight).toFixed(0)}px) translate(-50%,-50%)`); k.classList.toggle('open', s.open || !!s.reveal || !!s.scream || !!s.lord); set($('#mark span'), 'text', s.hunt ? `${s.scream ? '비명' : s.lord ? '뱀파이어 흔적' : '부하 흔적'} ${s.dist}m` : `관 ${s.dist}m`);
   },
+  duel(o, done) { show('#hud', false); input.reset(); input.releaseStick(); battle(o, (w) => { show('#hud', true); input.reset(); input.takeGyroLook(); done(w); }); },
   pick(h) {
     $('#luT').textContent = `레벨 ${h.level} 달성`; show('#hud', false); show('#levelup', true); input.reset(); input.releaseStick();
     $('#cards').innerHTML = Object.entries(MATES).map(([k, m]) => `<button data-a="${k}" class="a-${k}"><strong>${m.name}</strong><span>${m.desc}</span></button>`).join('');
@@ -75,7 +78,7 @@ document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { sid
 document.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => { hero().weapon = b.dataset.w; saveOpt(); drawSide(); }));
 
 document.querySelectorAll('[data-opts]').forEach((box) => {
-  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 소리</label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label>`;
+  box.innerHTML = `<label><input type="checkbox" data-k="gyro"> 자이로</label><label>감도 <input type="range" min="0.5" max="2" step="0.1" data-k="sens"></label><label><input type="checkbox" data-k="invert"> 비행 앞뒤 반전</label><label><input type="checkbox" data-k="sound"> 효과음</label><label>음악 <input type="range" min="0" max="1" step="0.05" data-k="music"></label><label>화질 <select data-k="quality"><option value="auto">자동</option><option value="high">높음</option><option value="mid">보통</option><option value="low">낮음</option></select></label><label>전투 <select data-k="fight"><option value="mini">미니게임</option><option value="action">실시간 액션</option></select></label>`;
 });
 const syncOpts = () => document.querySelectorAll('[data-k]').forEach((e) => { if (e.type === 'checkbox') e.checked = opt[e.dataset.k]; else e.value = opt[e.dataset.k]; });
 document.querySelectorAll('[data-k]').forEach((e) => e.addEventListener('input', async () => { opt[e.dataset.k] = e.type === 'checkbox' ? e.checked : e.tagName === 'SELECT' ? e.value : +e.value; saveOpt(); syncOpts(); if (e.dataset.k === 'quality') game.setQuality(); if (e.dataset.k === 'gyro' && e.checked) await input.enableGyro(); }));
@@ -86,6 +89,19 @@ function begin(i) { stage = i; building(() => { for (const s of ['#title', '#end
 function setHud() { const h = side === 'hunter'; for (const q of ['#lit', '#lv', '#b-cross']) show(q, h); show('#aim', h && hero().weapon === 'gun'); $('#blN').textContent = h ? '기름' : '혈액'; $('#mates').innerHTML = ''; $('#mates')._html = ''; $('#b-attack')._text = null; $('#b-attack').textContent = '할퀴기'; }
 function toMenu() { for (const s of ['#end', '#pause', '#hud']) show(s, false); show('#title', true); stage = Math.min(stage, open()); game.load(stage, 'vampire'); game.mode = 'menu'; drawSide(); }
 function pause(on) { if (on && game.mode !== 'play') return; if (!on && game.mode !== 'pause') return; game.mode = on ? 'pause' : 'play'; show('#pause', on); input.reset(); input.releaseStick(); if (!on) { input.recenter(); input.takeGyroLook(); } }
+
+// 미니게임 연습과 2인 대전
+let arcLv = 0;
+function drawArcade() {
+  $('#arcLv').innerHTML = ['쉬움', '보통', '어려움', '매우 어려움'].map((t, i) => `<button data-l="${i}" aria-pressed="${i === arcLv}">${t}</button>`).join('');
+  $('#arcLv').querySelectorAll('button').forEach((b) => (b.onclick = () => { arcLv = +b.dataset.l; drawArcade(); }));
+  const on = enabled(); $('#arcL').innerHTML = IDS.map((k) => `<div><h3>${MINI[k].name}<label><input type="checkbox" data-m="${k}" ${on.includes(k) ? 'checked' : ''}> 전투에 나옴</label></h3><p>${MINI[k].rule}${opt.best?.[k + arcLv] ? ` · 최고 ${opt.best[k + arcLv]}점` : ''}</p><div class="row"><button data-p="${k}">연습</button><button data-v="${k}">2인 대전</button></div></div>`).join('');
+  const back = () => { show('#arcade', true); drawArcade(); };
+  $('#arcL').querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { unlock(); show('#arcade', false); practice(b.dataset.p, arcLv, back); })); $('#arcL').querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => { unlock(); show('#arcade', false); versus(b.dataset.v, arcLv, back); }));
+  $('#arcL').querySelectorAll('[data-m]').forEach((b) => (b.onchange = () => { const off = IDS.filter((k) => !$(`[data-m=${k}]`).checked); opt.miniOff = off.length < IDS.length ? off : off.filter((k) => k !== b.dataset.m); saveOpt(); drawArcade(); }));
+}
+$('#arcB').onclick = () => { show('#title', false); show('#arcade', true); drawArcade(); };
+$('#arcBack').onclick = () => { show('#arcade', false); show('#title', true); };
 
 $('#play').onclick = async () => {
   unlock();
@@ -110,4 +126,4 @@ function loop(now) {
   game.frame(dt); if (!window.__hold) requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
-if (import.meta.env.DEV || location.hash === '#test') Object.assign(window, { __game: game, __input: input, __begin: (i, s) => { if (s) side = s; begin(i); } });
+if (import.meta.env.DEV || location.hash === '#test') Object.assign(window, { __game: game, __input: input, __cur: _cur, __opt: opt, __begin: (i, s) => { if (s) side = s; begin(i); } });

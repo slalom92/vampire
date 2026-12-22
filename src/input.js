@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GYRO, ZOOM } from './config.js';
 
 const load = () => { try { return JSON.parse(localStorage.getItem('vampire-opt')) || {}; } catch { return {}; } };
-export const opt = { gyro: true, sens: 1, invert: false, sound: true, quality: 'auto', zoom: 1, ...load() };
+export const opt = { gyro: true, sens: 1, invert: false, sound: true, music: 0.6, fight: 'mini', quality: 'auto', zoom: 1, ...load() };
 export const saveOpt = () => { try { localStorage.setItem('vampire-opt', JSON.stringify(opt)); } catch { /* 저장 불가 환경 */ } };
 
 const D = Math.PI / 180;
